@@ -15,6 +15,7 @@ struct CleanClipperView: View {
     
     @StateObject private var viewModel: ClipperViewModel
     @State private var showSafetyTip = false
+    @State private var showingFeedbackSheet = false
     
     init() {
         // Create a temporary view model that will be properly initialized in onAppear
@@ -32,7 +33,8 @@ struct CleanClipperView: View {
             ClipperHeaderView(
                 licenseStatus: licenseManager.licenseStatus,
                 onShowLicense: viewModel.showLicenseView,
-                onShowSettings: viewModel.showLicenseView
+                onShowSettings: viewModel.showLicenseView,
+                onShowFeedback: { showingFeedbackSheet = true }
             )
             
             ScrollView {
@@ -112,6 +114,9 @@ struct CleanClipperView: View {
                 .environmentObject(usageTracker)
                 .environmentObject(errorHandler)
                 .frame(width: 420, height: 450)
+        }
+        .sheet(isPresented: $showingFeedbackSheet) {
+            FeedbackSheet(defaultCategory: .bug, context: "MainHeader")
         }
         .onAppear {
             // Update viewModel with actual environment objects

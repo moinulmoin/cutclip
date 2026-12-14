@@ -11,6 +11,7 @@ struct ClipperHeaderView: View {
     let licenseStatus: LicenseStatus
     let onShowLicense: () -> Void
     let onShowSettings: () -> Void
+    var onShowFeedback: (() -> Void)? = nil
     @ObservedObject private var usageTracker = UsageTracker.shared
 
     var body: some View {
@@ -39,6 +40,17 @@ struct ClipperHeaderView: View {
                     licenseStatus: licenseStatus,
                     onUpgrade: onShowLicense
                 )
+
+                // Feedback button
+                if let onShowFeedback = onShowFeedback {
+                    Button(action: onShowFeedback) {
+                        Image(systemName: "bubble.left.and.exclamationmark.bubble.right")
+                            .font(CleanDS.Typography.body)
+                            .foregroundColor(CleanDS.Colors.textSecondary)
+                    }
+                    .cleanGhostButton()
+                    .help("Send Feedback / Report Issue")
+                }
 
                 // Settings button
                 Button(action: onShowSettings) {

@@ -12,6 +12,7 @@ struct LogViewerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var logContent: String = "Loading logs..."
     @State private var isLoading = true
+    @State private var showingFeedbackSheet = false
     
     var body: some View {
         VStack(spacing: 0) {
@@ -28,6 +29,10 @@ struct LogViewerSheet: View {
                 
                 Button(action: exportLogs) {
                     Label("Export", systemImage: "square.and.arrow.up")
+                }
+
+                Button(action: { showingFeedbackSheet = true }) {
+                    Label("Send to Support", systemImage: "paperplane")
                 }
                 
                 Button("Done") {
@@ -62,6 +67,9 @@ struct LogViewerSheet: View {
             }
         }
         .frame(width: 800, height: 600)
+        .sheet(isPresented: $showingFeedbackSheet) {
+            FeedbackSheet(defaultCategory: .bug, context: "LogViewer")
+        }
     }
     
     private func loadLogs() {

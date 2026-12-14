@@ -96,7 +96,9 @@ class VideoInfoService: ObservableObject, Sendable {
     private func loadVideoInfoAttempt(for urlString: String) async throws -> VideoInfo {
         // Trust that AutoSetup has verified yt-dlp is functional
         // If we reached ClipperView, binaries should be ready
-        let ytDlpPath = await MainActor.run { binaryManager.ytDlpPath }!
+        let (ytDlpPath, denoPath) = await MainActor.run {
+            (binaryManager.ytDlpPath!, binaryManager.denoPath)
+        }
         
         await MainActor.run {
             self.isLoading = true
@@ -113,16 +115,22 @@ class VideoInfoService: ObservableObject, Sendable {
         {"id":"%(id)s","title":"%(title)s","duration":%(duration|0)s,"thumbnail":"%(thumbnail|)s","uploader":"%(uploader|)s","upload_date":"%(upload_date|)s","view_count":%(view_count|0)s,"best_height":%(formats.-1.height|0)s}
         """
         
+        var arguments = [
+            "--print", printFormat.trimmingCharacters(in: .whitespacesAndNewlines),
+            "--no-playlist",
+            "--no-warnings",
+            "--skip-download",
+            "--quiet"
+        ]
+        if let denoPath = denoPath, FileManager.default.fileExists(atPath: denoPath) {
+            arguments.append(contentsOf: ["--js-runtimes", "deno:\(denoPath)"])
+        }
+        arguments.append(urlString)
+
         let config = ProcessConfiguration(
             executablePath: ytDlpPath,
-            arguments: [
-                "--print", printFormat.trimmingCharacters(in: .whitespacesAndNewlines),
-                "--no-playlist",
-                "--no-warnings",
-                "--skip-download",
-                "--quiet",
-                urlString
-            ],
+            arguments: arguments,
+            environment: binaryManager.ytDlpEnvironment,
             timeout: 30
         )
         

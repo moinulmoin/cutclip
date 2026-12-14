@@ -11,12 +11,16 @@ import SwiftUI
 struct cutclipApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @State private var showingLogViewer = false
+    @State private var showingFeedbackSheet = false
     
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .sheet(isPresented: $showingLogViewer) {
                     LogViewerSheet()
+                }
+                .sheet(isPresented: $showingFeedbackSheet) {
+                    FeedbackSheet(defaultCategory: .bug, context: "AppMenu")
                 }
                 .onAppear {
                     #if DEBUG
@@ -46,6 +50,11 @@ struct cutclipApp: App {
                     showingLogViewer = true
                 }
                 .keyboardShortcut("L", modifiers: [.command, .shift])
+
+                Button("Send Feedback...") {
+                    showingFeedbackSheet = true
+                }
+                .keyboardShortcut("F", modifiers: [.command, .shift])
             }
         }
     }

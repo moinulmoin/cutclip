@@ -33,20 +33,24 @@ class AutoSetupService: ObservableObject, Sendable {
         }
 
         do {
-            // Step 1: Download tools
-            await updateProgress(0.1, "Downloading required tools (1/2)...")
+            // Step 1: Download yt-dlp
+            await updateProgress(0.1, "Downloading required tools (1/3)...")
             try await downloadYtDlp()
 
-            // Step 2: Download additional tools
-            await updateProgress(0.5, "Downloading additional tools (2/2)...")
+            // Step 2: Download FFmpeg
+            await updateProgress(0.4, "Downloading video engine (2/3)...")
             try await downloadFFmpeg()
 
-            // Step 3: Make executable
-            await updateProgress(0.8, "Configuring tools...")
+            // Step 3: Download Deno (JS runtime for YouTube extraction)
+            await updateProgress(0.7, "Downloading runtime component (3/3)...")
+            try await downloadDeno()
+
+            // Step 4: Make executable
+            await updateProgress(0.85, "Configuring tools...")
             try makeExecutable()
 
-            // Step 4: Verify
-            await updateProgress(0.9, "Finalizing setup...")
+            // Step 5: Verify
+            await updateProgress(0.92, "Finalizing setup...")
             try await verifyBinaries()
 
             // Complete
@@ -56,6 +60,11 @@ class AutoSetupService: ObservableObject, Sendable {
             }
 
         } catch {
+            // Remove deno marker binary on incomplete/unverified setup so BinaryManager
+            // will not treat a partial installation as configured on next launch.
+            let denoURL = binDirectory.appendingPathComponent("deno")
+            try? FileManager.default.removeItem(at: denoURL)
+
             await MainActor.run {
                 // Provide specific error messages based on failure type
                 if let setupError = error as? SetupError {
@@ -66,7 +75,7 @@ class AutoSetupService: ObservableObject, Sendable {
                         } else if message.contains("space") || message.contains("disk") {
                             self.setupError = "Insufficient disk space. Please free up space and try again."
                         } else {
-                            self.setupError = "Download failed. Please check your internet connection and try again."
+                            self.setupError = "Download failed (\(message)). Please try again or send us a report."
                         }
                     case .extractionFailed(_):
                         self.setupError = "Failed to extract downloaded files. Please try again or check disk space."
@@ -90,6 +99,11 @@ class AutoSetupService: ObservableObject, Sendable {
         }
     }
 
+    nonisolated private var isAppleSilicon: Bool {
+        let arch = ProcessInfo.processInfo.machineHardwareName?.lowercased() ?? ""
+        return arch.contains("arm64") || arch.contains("aarch64")
+    }
+
     nonisolated private func downloadYtDlp() async throws {
         // Use the universal macOS binary which is more compatible
         let ytDlpURL = URL(string: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos")!
@@ -99,26 +113,26 @@ class AutoSetupService: ObservableObject, Sendable {
         var lastError: Error?
         for attempt in 1...3 {
             do {
-                let (tempURL, _) = try await URLSession.shared.download(from: ytDlpURL)
-                
+                let (tempURL, response) = try await URLSession.shared.download(from: ytDlpURL)
+
+                if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
+                    throw SetupError.downloadFailed("yt-dlp HTTP \(httpResponse.statusCode)")
+                }
+
                 // Remove existing file if it exists
                 if FileManager.default.fileExists(atPath: destinationURL.path) {
                     try FileManager.default.removeItem(at: destinationURL)
                 }
-                
+
                 try FileManager.default.moveItem(at: tempURL, to: destinationURL)
-                
+
                 // Make executable immediately after download
                 try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: destinationURL.path)
-                
+
                 // Remove quarantine attribute from yt-dlp binary
-                let removeQuarantine = Process()
-                removeQuarantine.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
-                removeQuarantine.arguments = ["-d", "com.apple.quarantine", destinationURL.path]
-                try? removeQuarantine.run()
-                removeQuarantine.waitUntilExit()
+                removeQuarantine(from: destinationURL.path)
                 if attempt > 1 {
-                    print("✅ yt-dlp download succeeded on attempt \(attempt)")
+                    LoggingService.shared.info("yt-dlp download succeeded on attempt \(attempt)", category: "setup")
                 }
                 return
             } catch {
@@ -137,42 +151,42 @@ class AutoSetupService: ObservableObject, Sendable {
     }
 
     nonisolated private func downloadFFmpeg() async throws {
-        // Use static FFmpeg build from evermeet.cx - proven to work well with yt-dlp
-        // This provides a build with all necessary codecs for YouTube video processing
-        let ffmpegURL = URL(string: "https://evermeet.cx/ffmpeg/getrelease/ffmpeg/zip")!
-        
+        // Use architecture-specific static FFmpeg 9+ build from martin-riedl.de
+        let archPath = isAppleSilicon ? "arm64" : "amd64"
+        let ffmpegURL = URL(string: "https://ffmpeg.martin-riedl.de/redirect/latest/macos/\(archPath)/release/ffmpeg.zip")!
+        LoggingService.shared.info("Downloading FFmpeg (\(archPath)) from \(ffmpegURL.absoluteString)", category: "setup")
+
         let destinationURL = binDirectory.appendingPathComponent("ffmpeg.zip")
 
         // Retry logic with exponential backoff for large binary downloads
         var lastError: Error?
+        var succeeded = false
         for attempt in 1...3 {
             do {
-                // Use default URLSession without timeout for slow networks
                 let session = URLSession.shared
-                
                 let (tempURL, response) = try await session.download(from: ffmpegURL)
-                
-                // Check HTTP response
+
                 if let httpResponse = response as? HTTPURLResponse {
-                    print("📊 HTTP Status: \(httpResponse.statusCode)")
+                    LoggingService.shared.info("FFmpeg download HTTP status: \(httpResponse.statusCode)", category: "setup")
                     if httpResponse.statusCode != 200 {
-                        throw SetupError.downloadFailed("HTTP error \(httpResponse.statusCode)")
+                        throw SetupError.downloadFailed("FFmpeg HTTP \(httpResponse.statusCode)")
                     }
                 }
-                
-                // Remove existing file if it exists
+
                 if FileManager.default.fileExists(atPath: destinationURL.path) {
                     try FileManager.default.removeItem(at: destinationURL)
                 }
-                
+
                 try FileManager.default.moveItem(at: tempURL, to: destinationURL)
                 if attempt > 1 {
-                    print("✅ FFmpeg download succeeded on attempt \(attempt)")
+                    LoggingService.shared.info("FFmpeg download succeeded on attempt \(attempt)", category: "setup")
                 }
+                lastError = nil
+                succeeded = true
                 break
             } catch {
                 lastError = error
-                print("⚠️ FFmpeg download failed on attempt \(attempt)/3: \(error.localizedDescription)")
+                LoggingService.shared.error("FFmpeg download failed on attempt \(attempt)/3: \(error.localizedDescription)", category: "setup", error: error)
 
                 if attempt < 3 {
                     let delay = min(2.0 * Double(attempt), 5.0)
@@ -181,126 +195,167 @@ class AutoSetupService: ObservableObject, Sendable {
             }
         }
 
-        if lastError != nil {
-            print("❌ FFmpeg download failed after 3 attempts")
+        if !succeeded {
+            LoggingService.shared.error("FFmpeg download failed after 3 attempts", category: "setup")
             throw lastError ?? SetupError.downloadFailed("Failed to download FFmpeg")
         }
 
         // Extract the zip
-        try await extractFFmpeg()
+        try await extractBinary(
+            zipName: "ffmpeg.zip",
+            tempDirName: "ffmpeg_temp",
+            binaryName: "ffmpeg"
+        )
     }
 
-    nonisolated private func extractFFmpeg() async throws {
-        let zipURL = binDirectory.appendingPathComponent("ffmpeg.zip")
-        let tempExtractDir = binDirectory.appendingPathComponent("ffmpeg_temp")
-        
-        // Create temp directory
-        try? FileManager.default.createDirectory(at: tempExtractDir, withIntermediateDirectories: true)
-        
+    nonisolated private func downloadDeno() async throws {
+        // Deno is required by yt-dlp to solve YouTube JS challenges (EJS)
+        let denoAsset = isAppleSilicon ? "deno-aarch64-apple-darwin.zip" : "deno-x86_64-apple-darwin.zip"
+        let denoURL = URL(string: "https://github.com/denoland/deno/releases/latest/download/\(denoAsset)")!
+        LoggingService.shared.info("Downloading Deno (\(denoAsset))", category: "setup")
+
+        let destinationURL = binDirectory.appendingPathComponent("deno.zip")
+
+        var lastError: Error?
+        var succeeded = false
+        for attempt in 1...3 {
+            do {
+                let (tempURL, response) = try await URLSession.shared.download(from: denoURL)
+
+                if let httpResponse = response as? HTTPURLResponse {
+                    LoggingService.shared.info("Deno download HTTP status: \(httpResponse.statusCode)", category: "setup")
+                    if httpResponse.statusCode != 200 {
+                        throw SetupError.downloadFailed("Deno HTTP \(httpResponse.statusCode)")
+                    }
+                }
+
+                if FileManager.default.fileExists(atPath: destinationURL.path) {
+                    try FileManager.default.removeItem(at: destinationURL)
+                }
+
+                try FileManager.default.moveItem(at: tempURL, to: destinationURL)
+                lastError = nil
+                succeeded = true
+                break
+            } catch {
+                lastError = error
+                LoggingService.shared.error("Deno download failed on attempt \(attempt)/3: \(error.localizedDescription)", category: "setup", error: error)
+
+                if attempt < 3 {
+                    let delay = min(2.0 * Double(attempt), 5.0)
+                    try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                }
+            }
+        }
+
+        if !succeeded {
+            LoggingService.shared.error("Deno download failed after 3 attempts", category: "setup")
+            throw lastError ?? SetupError.downloadFailed("Failed to download Deno")
+        }
+
+        try await extractBinary(
+            zipName: "deno.zip",
+            tempDirName: "deno_temp",
+            binaryName: "deno"
+        )
+    }
+
+    nonisolated private func extractBinary(zipName: String, tempDirName: String, binaryName: String) async throws {
+        let zipURL = binDirectory.appendingPathComponent(zipName)
+        let tempExtractDir = binDirectory.appendingPathComponent(tempDirName)
+
+        try? FileManager.default.removeItem(at: tempExtractDir)
+        try FileManager.default.createDirectory(at: tempExtractDir, withIntermediateDirectories: true)
+
         let config = ProcessConfiguration(
             executablePath: "/usr/bin/unzip",
             arguments: ["-o", zipURL.path, "-d", tempExtractDir.path],
-            timeout: 30 // 30 seconds should be enough for extraction
+            timeout: 60
         )
 
         let success = try await processExecutor.executeSimple(config)
         if !success {
-            throw SetupError.extractionFailed("Failed to extract FFmpeg")
+            throw SetupError.extractionFailed("Failed to extract \(binaryName)")
         }
 
-        // Move ffmpeg binary to expected location
-        // evermeet.cx archives have the binary directly in the root
-        let extractedFFmpeg = binDirectory.appendingPathComponent("ffmpeg")
-        let rootFFmpeg = tempExtractDir.appendingPathComponent("ffmpeg")
-        
-        if FileManager.default.fileExists(atPath: rootFFmpeg.path) {
-            // Remove existing if present
-            try? FileManager.default.removeItem(at: extractedFFmpeg)
-            try FileManager.default.moveItem(at: rootFFmpeg, to: extractedFFmpeg)
-        } else {
-            throw SetupError.extractionFailed("FFmpeg binary not found in archive")
-        }
-        
-        // Remove quarantine attribute from FFmpeg binary
-        LoggingService.shared.info("Removing quarantine from FFmpeg at: \(extractedFFmpeg.path)", category: "setup")
-        
-        // First check if quarantine exists
-        let checkQuarantine = Process()
-        checkQuarantine.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
-        checkQuarantine.arguments = ["-l", extractedFFmpeg.path]
-        let checkPipe = Pipe()
-        checkQuarantine.standardOutput = checkPipe
-        
-        do {
-            try checkQuarantine.run()
-            checkQuarantine.waitUntilExit()
-            
-            let data = try checkPipe.fileHandleForReading.readDataToEndOfFile()
-            if let output = String(data: data, encoding: .utf8) {
-                LoggingService.shared.debug("FFmpeg attributes before removal: \(output.trimmingCharacters(in: .whitespacesAndNewlines))", category: "setup")
-            }
-        } catch {
-            LoggingService.shared.error("Failed to check FFmpeg attributes: \(error)", category: "setup")
-        }
-        
-        // Remove quarantine
-        let removeQuarantine = Process()
-        removeQuarantine.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
-        removeQuarantine.arguments = ["-d", "com.apple.quarantine", extractedFFmpeg.path]
-        
-        do {
-            try removeQuarantine.run()
-            removeQuarantine.waitUntilExit()
-            
-            if removeQuarantine.terminationStatus == 0 {
-                LoggingService.shared.info("Successfully removed quarantine from FFmpeg", category: "setup")
-            } else {
-                LoggingService.shared.error("Failed to remove quarantine, exit code: \(removeQuarantine.terminationStatus)", category: "setup")
-            }
-        } catch {
-            LoggingService.shared.error("Error removing quarantine: \(error)", category: "setup")
-        }
-        
-        // Verify quarantine was removed
-        let verifyQuarantine = Process()
-        verifyQuarantine.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
-        verifyQuarantine.arguments = ["-l", extractedFFmpeg.path]
-        let verifyPipe = Pipe()
-        verifyQuarantine.standardOutput = verifyPipe
-        
-        do {
-            try verifyQuarantine.run()
-            verifyQuarantine.waitUntilExit()
-            
-            let data = try verifyPipe.fileHandleForReading.readDataToEndOfFile()
-            if let output = String(data: data, encoding: .utf8) {
-                LoggingService.shared.debug("FFmpeg attributes after removal: \(output.isEmpty ? "(none)" : output.trimmingCharacters(in: .whitespacesAndNewlines))", category: "setup")
-            }
-        } catch {
-            LoggingService.shared.error("Failed to verify FFmpeg attributes: \(error)", category: "setup")
+        // Locate binary at root or nested subdirectory
+        let destinationBinary = binDirectory.appendingPathComponent(binaryName)
+        guard let foundBinary = findExtractedBinary(named: binaryName, in: tempExtractDir) else {
+            throw SetupError.extractionFailed("\(binaryName) binary not found in archive")
         }
 
-        // Clean up
+        try? FileManager.default.removeItem(at: destinationBinary)
+        try FileManager.default.moveItem(at: foundBinary, to: destinationBinary)
+
+        removeQuarantine(from: destinationBinary.path)
+
+        // Clean up archive and temp folder
         try? FileManager.default.removeItem(at: zipURL)
         try? FileManager.default.removeItem(at: tempExtractDir)
+    }
+
+    nonisolated private func findExtractedBinary(named binaryName: String, in directory: URL) -> URL? {
+        let directPath = directory.appendingPathComponent(binaryName)
+        if FileManager.default.fileExists(atPath: directPath.path) {
+            return directPath
+        }
+        if let enumerator = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey]) {
+            for case let fileURL as URL in enumerator {
+                if fileURL.lastPathComponent == binaryName {
+                    return fileURL
+                }
+            }
+        }
+        return nil
     }
 
     nonisolated private func makeExecutable() throws {
         let ytDlpPath = binDirectory.appendingPathComponent("yt-dlp").path
         let ffmpegPath = binDirectory.appendingPathComponent("ffmpeg").path
+        let denoPath = binDirectory.appendingPathComponent("deno").path
 
         // Make files executable
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ytDlpPath)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ffmpegPath)
-        
+        if FileManager.default.fileExists(atPath: denoPath) {
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: denoPath)
+        }
+
         // Remove quarantine attributes first
         removeQuarantine(from: ytDlpPath)
         removeQuarantine(from: ffmpegPath)
-        
-        // Sign binaries with ad-hoc signature to prevent Gatekeeper issues
-        // This is crucial for notarized apps to work properly
-        signBinaryAdHoc(at: ytDlpPath)
-        signBinaryAdHoc(at: ffmpegPath)
+        if FileManager.default.fileExists(atPath: denoPath) {
+            removeQuarantine(from: denoPath)
+        }
+
+        // Ensure valid code signatures (preserve upstream valid signatures, ad-hoc sign if unsigned/invalid)
+        ensureValidSignature(at: ytDlpPath)
+        ensureValidSignature(at: ffmpegPath)
+        if FileManager.default.fileExists(atPath: denoPath) {
+            ensureValidSignature(at: denoPath)
+        }
+    }
+
+    nonisolated private func ensureValidSignature(at path: String) {
+        let fileName = URL(fileURLWithPath: path).lastPathComponent
+        let verify = Process()
+        verify.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        verify.arguments = ["-v", path]
+        verify.standardOutput = FileHandle.nullDevice
+        verify.standardError = FileHandle.nullDevice
+
+        do {
+            try verify.run()
+            verify.waitUntilExit()
+            if verify.terminationStatus == 0 {
+                LoggingService.shared.info("\(fileName) already has a valid signature", category: "setup")
+                return
+            }
+        } catch {
+            LoggingService.shared.debug("Signature verify check failed for \(fileName): \(error)", category: "setup")
+        }
+
+        signBinaryAdHoc(at: path)
     }
     
     nonisolated private func removeQuarantine(from path: String) {
@@ -416,6 +471,24 @@ class AutoSetupService: ObservableObject, Sendable {
         guard ffmpegWorking else {
             throw SetupError.verificationFailed("FFmpeg verification failed after 3 attempts")
         }
+
+        // Test deno with retry logic
+        let denoPath = binDirectory.appendingPathComponent("deno").path
+        var denoWorking = false
+        for attempt in 1...3 {
+            denoWorking = await testBinary(path: denoPath, args: ["--version"])
+            if denoWorking {
+                break
+            }
+            if attempt < 3 {
+                LoggingService.shared.warning("Deno verification attempt \(attempt) failed, retrying...", category: "setup")
+                try await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
+
+        guard denoWorking else {
+            throw SetupError.verificationFailed("Deno runtime verification failed after 3 attempts")
+        }
     }
 
     nonisolated private func testBinary(path: String, args: [String]) async -> Bool {
@@ -472,8 +545,8 @@ class AutoSetupService: ObservableObject, Sendable {
                 return true
             }
             
-            // For ffmpeg -version, check if we got version info
-            if args.contains("-version") && (lowercaseOutput.contains("ffmpeg") || lowercaseOutput.contains("version")) {
+            // For ffmpeg -version or deno --version, check if we got version info
+            if (args.contains("-version") || args.contains("--version")) && (lowercaseOutput.contains("ffmpeg") || lowercaseOutput.contains("deno") || lowercaseOutput.contains("version")) {
                 print("✅ Binary produced version output despite exit code \(result.exitCode)")
                 return true
             }
@@ -496,16 +569,19 @@ class AutoSetupService: ObservableObject, Sendable {
     }
 
     // Public method to get binary paths after setup
-    nonisolated func getBinaryPaths() -> (ytDlp: String?, ffmpeg: String?) {
+    nonisolated func getBinaryPaths() -> (ytDlp: String?, ffmpeg: String?, deno: String?) {
         let ytDlpPath = binDirectory.appendingPathComponent("yt-dlp").path
         let ffmpegPath = binDirectory.appendingPathComponent("ffmpeg").path
+        let denoPath = binDirectory.appendingPathComponent("deno").path
 
         let ytDlpExists = FileManager.default.fileExists(atPath: ytDlpPath)
         let ffmpegExists = FileManager.default.fileExists(atPath: ffmpegPath)
+        let denoExists = FileManager.default.fileExists(atPath: denoPath)
 
         return (
             ytDlp: ytDlpExists ? ytDlpPath : nil,
-            ffmpeg: ffmpegExists ? ffmpegPath : nil
+            ffmpeg: ffmpegExists ? ffmpegPath : nil,
+            deno: denoExists ? denoPath : nil
         )
     }
 }

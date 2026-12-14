@@ -59,8 +59,8 @@ class DownloadService: ObservableObject, Sendable {
             return cached.filePath
         }
         
-        let (ytDlpPath, ffmpegPath) = await MainActor.run { 
-            (binaryManager.ytDlpPath, binaryManager.ffmpegPath)
+        let (ytDlpPath, ffmpegPath, denoPath) = await MainActor.run {
+            (binaryManager.ytDlpPath, binaryManager.ffmpegPath, binaryManager.denoPath)
         }
         guard let ytDlpPath = ytDlpPath else {
             throw DownloadError.binaryNotFound("yt-dlp not configured")
@@ -83,7 +83,7 @@ class DownloadService: ObservableObject, Sendable {
                     try await Task.sleep(nanoseconds: 2_000_000_000) // 2 seconds
                 }
                 
-                return try await performDownload(job: job, ytDlpPath: ytDlpPath, ffmpegPath: ffmpegPath, attempt: attempt)
+                return try await performDownload(job: job, ytDlpPath: ytDlpPath, ffmpegPath: ffmpegPath, denoPath: denoPath, attempt: attempt)
             } catch let error as DownloadError {
                 lastError = error
                 
@@ -107,7 +107,7 @@ class DownloadService: ObservableObject, Sendable {
         throw lastError ?? DownloadError.downloadFailed("Download failed after multiple attempts")
     }
     
-    private nonisolated func performDownload(job: ClipJob, ytDlpPath: String, ffmpegPath: String, attempt: Int) async throws -> String {
+    private nonisolated func performDownload(job: ClipJob, ytDlpPath: String, ffmpegPath: String, denoPath: String?, attempt: Int) async throws -> String {
         // Create temporary directory for downloads
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("CutClip")
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -178,15 +178,16 @@ class DownloadService: ObservableObject, Sendable {
             ])
         }
         
+        if let denoPath = denoPath, FileManager.default.fileExists(atPath: denoPath) {
+            arguments.append(contentsOf: ["--js-runtimes", "deno:\(denoPath)"])
+        }
+
         arguments.append(job.url)
         
         let config = ProcessConfiguration(
             executablePath: ytDlpPath,
             arguments: arguments,
-            environment: [
-                "PATH": "/usr/bin:/bin",
-                "HOME": NSTemporaryDirectory()
-            ],
+            environment: binaryManager.ytDlpEnvironment,
             timeout: 900, // 15 minutes
             outputHandler: { [weak self] output in
                 // Enhanced debug logging for merge issues

@@ -57,6 +57,7 @@ struct APIConfiguration {
         static let updateDevice = "/users/update-device"
         static let decrementCredits = "/users/decrement-free-credits"
         static let validateLicense = "/validate-license"
+        static let feedback = "/feedback"
     }
 
     /// Common headers for all requests

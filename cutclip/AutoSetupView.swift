@@ -15,6 +15,7 @@ struct AutoSetupView: View {
     @State private var animateIcon = false
     @State private var showContent = false
     @State private var setupTask: Task<Void, Never>?
+    @State private var showingFeedbackSheet = false
 
     var body: some View {
         VStack {
@@ -73,7 +74,8 @@ struct AutoSetupView: View {
                 } else {
                     CleanSetupProgressView(
                         setupService: setupService,
-                        onRetry: startSetup
+                        onRetry: startSetup,
+                        onReportIssue: { showingFeedbackSheet = true }
                     )
                 }
             }
@@ -90,6 +92,13 @@ struct AutoSetupView: View {
         .onDisappear {
             // Cancel setup task if view disappears
             setupTask?.cancel()
+        }
+        .sheet(isPresented: $showingFeedbackSheet) {
+            FeedbackSheet(
+                defaultCategory: .setup,
+                context: "AutoSetup",
+                prefilledMessage: setupService.setupError.map { "Setup failed with error:\n\($0)\n\n" } ?? ""
+            )
         }
     }
 
@@ -115,6 +124,9 @@ struct AutoSetupView: View {
         if let ffmpegPath = paths.ffmpeg {
             binaryManager.setBinaryPathVerified(for: .ffmpeg, path: ffmpegPath)
         }
+        if let denoPath = paths.deno {
+            binaryManager.setBinaryPathVerified(for: .deno, path: denoPath)
+        }
 
         // Mark as configured immediately since binaries are pre-verified
         binaryManager.markAsConfigured()
@@ -129,6 +141,7 @@ struct AutoSetupView: View {
 struct CleanSetupProgressView: View {
     @ObservedObject var setupService: AutoSetupService
     let onRetry: () -> Void
+    let onReportIssue: () -> Void
 
     var body: some View {
         VStack(spacing: CleanDS.Spacing.lg) {
@@ -163,11 +176,21 @@ struct CleanSetupProgressView: View {
                         .foregroundColor(CleanDS.Colors.textSecondary)
                         .multilineTextAlignment(.center)
 
-                    CleanActionButton(
-                        "Try Again",
-                        style: .secondary
-                    ) {
-                        onRetry()
+                    HStack(spacing: CleanDS.Spacing.sm) {
+                        CleanActionButton(
+                            "Try Again",
+                            style: .secondary
+                        ) {
+                            onRetry()
+                        }
+
+                        CleanActionButton(
+                            "Report Issue",
+                            icon: "paperplane",
+                            style: .secondary
+                        ) {
+                            onReportIssue()
+                        }
                     }
                 }
                 .padding(CleanDS.Spacing.md)

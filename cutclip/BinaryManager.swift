@@ -11,6 +11,7 @@ import Foundation
 class BinaryManager: ObservableObject, Sendable {
     @Published var ytDlpPath: String?
     @Published var ffmpegPath: String?
+    @Published var denoPath: String?
     @Published var isConfigured: Bool = false
     @Published var errorMessage: String?
     @Published var isVerifying: Bool = false
@@ -62,11 +63,23 @@ class BinaryManager: ObservableObject, Sendable {
         return URL(fileURLWithPath: path)
     }
 
+    nonisolated var binDirectoryPath: String {
+        appSupportDirectory.appendingPathComponent("bin").path
+    }
+
+    nonisolated var ytDlpEnvironment: [String: String] {
+        [
+            "PATH": "\(binDirectoryPath):/usr/bin:/bin",
+            "HOME": NSTemporaryDirectory()
+        ]
+    }
+
     func checkBinaries() {
         // Check in bin subdirectory (auto-downloaded location)
         let binDirectory = appSupportDirectory.appendingPathComponent("bin")
         let ytDlpFile = binDirectory.appendingPathComponent("yt-dlp")
         let ffmpegFile = binDirectory.appendingPathComponent("ffmpeg")
+        let denoFile = binDirectory.appendingPathComponent("deno")
 
         if FileManager.default.fileExists(atPath: ytDlpFile.path) {
             ytDlpPath = ytDlpFile.path
@@ -74,6 +87,10 @@ class BinaryManager: ObservableObject, Sendable {
 
         if FileManager.default.fileExists(atPath: ffmpegFile.path) {
             ffmpegPath = ffmpegFile.path
+        }
+
+        if FileManager.default.fileExists(atPath: denoFile.path) {
+            denoPath = denoFile.path
         }
 
         updateConfigurationStatus()
@@ -85,9 +102,11 @@ class BinaryManager: ObservableObject, Sendable {
         let binDirectory = appSupportDirectory.appendingPathComponent("bin")
         let ytDlpFile = binDirectory.appendingPathComponent("yt-dlp")
         let ffmpegFile = binDirectory.appendingPathComponent("ffmpeg")
+        let denoFile = binDirectory.appendingPathComponent("deno")
         
         let ytDlpExists = FileManager.default.fileExists(atPath: ytDlpFile.path)
         let ffmpegExists = FileManager.default.fileExists(atPath: ffmpegFile.path)
+        let denoExists = FileManager.default.fileExists(atPath: denoFile.path)
         
         // Update paths on main thread
         await MainActor.run {
@@ -96,6 +115,9 @@ class BinaryManager: ObservableObject, Sendable {
             }
             if ffmpegExists {
                 self.ffmpegPath = ffmpegFile.path
+            }
+            if denoExists {
+                self.denoPath = denoFile.path
             }
             self.updateConfigurationStatus()
             // Don't auto-verify or warm up - wait for first use
@@ -108,6 +130,8 @@ class BinaryManager: ObservableObject, Sendable {
             ytDlpPath = path
         case .ffmpeg:
             ffmpegPath = path
+        case .deno:
+            denoPath = path
         }
         updateConfigurationStatus()
     }
@@ -120,6 +144,8 @@ class BinaryManager: ObservableObject, Sendable {
             ytDlpPath = path
         case .ffmpeg:
             ffmpegPath = path
+        case .deno:
+            denoPath = path
         }
         // Don't trigger automatic verification since binary is pre-verified
         // But do update configuration status
@@ -133,6 +159,8 @@ class BinaryManager: ObservableObject, Sendable {
                 return (self.ytDlpPath, ["--version"])
             case .ffmpeg:
                 return (self.ffmpegPath, ["-version"])
+            case .deno:
+                return (self.denoPath, ["--version"])
             }
         }
 
@@ -167,7 +195,8 @@ class BinaryManager: ObservableObject, Sendable {
     nonisolated func verifyAllBinaries() async -> Bool {
         let ytDlpValid = await verifyBinary(.ytDlp)
         let ffmpegValid = await verifyBinary(.ffmpeg)
-        return ytDlpValid && ffmpegValid
+        let denoValid = await verifyBinary(.deno)
+        return ytDlpValid && ffmpegValid && denoValid
     }
 
     /// Verify binaries with user feedback
@@ -181,6 +210,7 @@ class BinaryManager: ObservableObject, Sendable {
 
         let ytDlpValid = await verifyBinary(.ytDlp)
         let ffmpegValid = await verifyBinary(.ffmpeg)
+        let denoValid = await verifyBinary(.deno)
 
         if !ytDlpValid {
             errorMessage = "yt-dlp verification failed. The binary may be corrupted or incompatible."
@@ -196,16 +226,24 @@ class BinaryManager: ObservableObject, Sendable {
             return
         }
 
+        if !denoValid {
+            errorMessage = "Deno runtime verification failed. Please re-run setup."
+            isConfigured = false
+            print("❌ Deno verification failed")
+            return
+        }
+
         print("✅ All binaries verified successfully")
         isConfigured = true
     }
 
     private func updateConfigurationStatus() {
-        let hasAllBinaries = ytDlpPath != nil && ffmpegPath != nil
+        let hasAllBinaries = ytDlpPath != nil && ffmpegPath != nil && denoPath != nil
         
         print("🔧 BinaryManager.updateConfigurationStatus:")
         print("  - ytDlpPath: \(ytDlpPath ?? "nil")")
         print("  - ffmpegPath: \(ffmpegPath ?? "nil")")
+        print("  - denoPath: \(denoPath ?? "nil")")
         print("  - errorMessage: \(errorMessage ?? "nil")")
         print("  - hasAllBinaries: \(hasAllBinaries)")
 
@@ -309,11 +347,13 @@ class BinaryManager: ObservableObject, Sendable {
 enum BinaryType: Sendable {
     case ytDlp
     case ffmpeg
+    case deno
 
     var displayName: String {
         switch self {
         case .ytDlp: return "yt-dlp"
         case .ffmpeg: return "FFmpeg"
+        case .deno: return "Deno"
         }
     }
 }

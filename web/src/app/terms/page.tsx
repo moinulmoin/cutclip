@@ -68,7 +68,24 @@ export default function TermsPage() {
 
           <section className="space-y-3">
             <h2 className="font-display text-xl font-semibold text-white">
-              3. Responsible Use &amp; Copyright
+              3. Payment &amp; No-Refund Policy (All Sales Final)
+            </h2>
+            <p>
+              CutClip provides a permanent Free tier with unlimited single-clip
+              exports so you can install, evaluate, and verify compatibility on
+              your own Mac or Windows PC before purchasing. Accordingly,{" "}
+              <strong className="text-white">
+                all CutClip v2 Pro and Team license purchases are strictly final
+                and non-refundable
+              </strong>
+              , except where required by applicable mandatory law. Please test the
+              Free version thoroughly before completing checkout.
+            </p>
+          </section>
+
+          <section className="space-y-3">
+            <h2 className="font-display text-xl font-semibold text-white">
+              4. Responsible Use &amp; Copyright
             </h2>
             <p>
               You are solely responsible for ensuring you have the legal right to
@@ -80,7 +97,7 @@ export default function TermsPage() {
 
           <section className="space-y-3">
             <h2 className="font-display text-xl font-semibold text-white">
-              4. Third-Party Components
+              5. Third-Party Components
             </h2>
             <p>
               CutClip downloads and invokes verified third-party open-source tools
@@ -91,7 +108,7 @@ export default function TermsPage() {
 
           <section className="space-y-3">
             <h2 className="font-display text-xl font-semibold text-white">
-              5. Disclaimer &amp; Contact
+              6. Disclaimer &amp; Contact
             </h2>
             <p>
               The Software is provided &quot;as is&quot; without warranties of any

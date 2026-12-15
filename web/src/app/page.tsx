@@ -97,9 +97,9 @@ const FAQ_ITEMS: FaqItem[] = [
       "Yes. CutClip v2 for macOS is signed with our Ideaplexa LLC Developer ID and Apple notarized as a Universal binary (Apple Silicon + Intel) for macOS 13+. Windows builds target 64-bit Windows 10 and Windows 11 with WebView2.",
   },
   {
-    question: "What can I do on the Free tier without paying?",
+    question: "What can I do on the Free tier, and what is your refund policy?",
     answer:
-      "Free includes unlimited single-clip MP4 video exports and 320 kbps MP3 audio exports in Original aspect ratio from both local files and YouTube URLs on macOS and Windows — with Fast Cut, Precise Cut, and zero watermarks. Upgrade to v2 Pro only when you want batch queues, 9:16 framing/Split L/R, captions, Auto-Highlights, Discord/GIF/ProRes presets, Proxy Shield, or MCP.",
+      "Free includes unlimited single-clip MP4 video exports and 320 kbps MP3 audio exports in Original aspect ratio from both local files and YouTube URLs on macOS and Windows — with Fast Cut, Precise Cut, live preview of 9:16 framing, and zero watermarks. Because you can install and test CutClip on your own machine for free before buying, all Pro and Team license sales are strictly final and non-refundable.",
   },
 ];
 
@@ -907,7 +907,7 @@ export default function HomePage() {
                   {[
                     "Unlimited single-clip MP4 exports",
                     "320 kbps MP3 audio exports",
-                    "Original aspect ratio",
+                    "Original aspect ratio + live 9:16 preview",
                     "Fast Cut & Precise Cut modes",
                     "Local files & YouTube URLs",
                     "macOS & Windows · zero watermarks",
@@ -1008,7 +1008,7 @@ export default function HomePage() {
             <div className="mt-8 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-[#64748B]">
               <span>Checkout &amp; license keys via Polar</span>
               <span>•</span>
-              <span>Activate or transfer devices anytime</span>
+              <span>Try Free first — all license sales are final &amp; non-refundable</span>
               <span>•</span>
               <span>v1 owners: 50% off v2 Pro ($14.50)</span>
             </div>

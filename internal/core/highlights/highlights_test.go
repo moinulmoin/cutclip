@@ -55,4 +55,20 @@ func TestDetectCombinesHeatmapAudioAndDeduplicates(t *testing.T) {
 	if len(clamped) > MaxHighlightResults || len(clamped) == 0 {
 		t.Fatalf("expected bounded non-empty highlights, got %d", len(clamped))
 	}
+
+	// Compressed studio podcast (steady levels around 0.55..0.64, no heatmap/chapters) must still yield highlights
+	podcastPeaks := make([]float64, 240)
+	for i := range podcastPeaks {
+		podcastPeaks[i] = 0.54
+	}
+	for i := 60; i < 72; i++ {
+		podcastPeaks[i] = 0.64
+	}
+	for i := 150; i < 162; i++ {
+		podcastPeaks[i] = 0.62
+	}
+	podCands := Detect(240, nil, nil, podcastPeaks, 5)
+	if len(podCands) < 2 {
+		t.Fatalf("expected compressed studio podcast fallback to return >=2 highlights, got %d: %+v", len(podCands), podCands)
+	}
 }

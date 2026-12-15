@@ -495,17 +495,16 @@ func (s *Server) ComputeWaveformPeaks(ctx context.Context, item *RegisteredMedia
 		if start >= end {
 			continue
 		}
-		var maxAmp float64
+		var sumSq float64
 		for i := start; i < end; i++ {
 			sample := int16(binary.LittleEndian.Uint16(pcm[i*2 : i*2+2]))
-			amp := math.Abs(float64(sample)) / 32768.0
-			if amp > maxAmp {
-				maxAmp = amp
-			}
+			amp := float64(sample) / 32768.0
+			sumSq += amp * amp
 		}
-		peaks[b] = maxAmp
-		if maxAmp > maxPeak {
-			maxPeak = maxAmp
+		rms := math.Sqrt(sumSq / float64(end-start))
+		peaks[b] = rms
+		if rms > maxPeak {
+			maxPeak = rms
 		}
 	}
 

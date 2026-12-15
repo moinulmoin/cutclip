@@ -74,7 +74,7 @@ func Detect(
 		}
 	}
 
-	// 2. Audio-energy hype / laughter / volume spikes (works on local files too)
+	// 2. Audio-energy hype / laughter / volume spikes (works on local files and remote streams without heatmaps)
 	if len(audioPeaks) >= 20 {
 		mean := 0.0
 		for _, p := range audioPeaks {
@@ -82,11 +82,23 @@ func Detect(
 		}
 		mean /= float64(len(audioPeaks))
 
+		variance := 0.0
+		for _, p := range audioPeaks {
+			d := p - mean
+			variance += d * d
+		}
+		stddev := math.Sqrt(variance / float64(len(audioPeaks)))
+
 		secPerBucket := duration / float64(len(audioPeaks))
-		// Find windows where energy jumps significantly above average
 		winBuckets := max(3, int(math.Round(6.0/math.Max(0.1, secPerBucket))))
 		step := max(2, winBuckets/2)
 
+		type audioWindow struct {
+			center float64
+			avg    float64
+			peak   float64
+		}
+		var windows []audioWindow
 		for i := 0; i+winBuckets <= len(audioPeaks); i += step {
 			sum := 0.0
 			peak := 0.0
@@ -97,14 +109,19 @@ func Detect(
 				}
 			}
 			avg := sum / float64(winBuckets)
-			if avg > math.Max(0.45, mean*1.35) && peak > 0.72 {
-				center := (float64(i) + float64(winBuckets)/2) * secPerBucket
+			center := (float64(i) + float64(winBuckets)/2) * secPerBucket
+			windows = append(windows, audioWindow{center: center, avg: avg, peak: peak})
+
+			// Strong spike threshold (or relative spike for compressed studio podcasts)
+			strongSpike := avg > math.Max(0.45, mean*1.35) && peak > 0.72
+			relativeSpike := stddev > 0.02 && avg > mean+0.65*stddev && peak > mean+stddev
+			if strongSpike || relativeSpike {
 				start := math.Max(0, center-10)
 				end := math.Min(duration, center+18)
 				if end-start < 5 {
 					continue
 				}
-				boost := math.Min(1.0, (avg-mean)/math.Max(0.15, 1.0-mean))
+				boost := math.Min(1.0, (avg-mean)/math.Max(0.08, 1.0-mean))
 				score := 55 + boost*35
 				raw = append(raw, Candidate{
 					StartTime:      round2(start),
@@ -114,6 +131,38 @@ func Detect(
 					SuggestedTitle: chapterTitleAt(chapters, center, "High-Energy Peak"),
 					Reason:         "Sustained audio energy spike above track baseline",
 				})
+			}
+		}
+
+		// Fallback for heavily leveled studio podcasts with no heatmap/chapters: rank top relative energy windows
+		if len(raw) == 0 && len(windows) > 0 {
+			sort.Slice(windows, func(i, j int) bool {
+				if windows[i].avg != windows[j].avg {
+					return windows[i].avg > windows[j].avg
+				}
+				return windows[i].peak > windows[j].peak
+			})
+			topAvg := windows[0].avg
+			if topAvg > 0.02 {
+				for _, w := range windows {
+					start := math.Max(0, w.center-10)
+					end := math.Min(duration, w.center+18)
+					if end-start < 5 {
+						continue
+					}
+					rel := math.Min(1.0, w.avg/topAvg)
+					raw = append(raw, Candidate{
+						StartTime:      round2(start),
+						EndTime:        round2(end),
+						Score:          round1(50 + rel*30),
+						Source:         SourceAudioPeak,
+						SuggestedTitle: chapterTitleAt(chapters, w.center, "Strongest Vocal Moment"),
+						Reason:         "Top vocal intensity window in track",
+					})
+					if len(raw) >= maxResults*3 {
+						break
+					}
+				}
 			}
 		}
 	}

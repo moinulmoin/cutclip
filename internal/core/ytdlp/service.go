@@ -44,6 +44,7 @@ type RemoteMediaInfo struct {
 	Chapters        []Chapter      `json:"chapters"`
 	Heatmap         []HeatmapPoint `json:"heatmap"`
 	PreviewHLSURL   string         `json:"previewHlsUrl"`
+	PreviewMode     string         `json:"previewMode,omitempty"` // "progressive" or "hls"
 	CaptionLangs    []string       `json:"captionLangs"`
 	CachedVideoPath string         `json:"cachedVideoPath,omitempty"`
 }
@@ -321,20 +322,12 @@ func parseDumpJSON(rawURL string, data []byte) (*RemoteMediaInfo, error) {
 		}
 	}
 
-	// Pick lightweight HLS preview stream (240p-480p) when available
-	previewHLS := ""
-	bestHeight := 0
-	for _, f := range d.Formats {
-		if f.URL == "" || f.VCodec == "none" {
-			continue
-		}
-		if strings.Contains(f.Protocol, "m3u8") && f.Height >= 144 && f.Height <= 480 {
-			if f.Height > bestHeight {
-				bestHeight = f.Height
-				previewHLS = f.URL
-			}
-		}
-	}
+	// Pick the most reliable preview stream for WKWebView & WebView2:
+	// 1. Progressive muxed H.264+AAC MP4 (<=720p, e.g. YouTube format 18/22) — plays natively with audio & instant seeking
+	// 2. Any progressive muxed MP4 (<=720p)
+	// 3. H.264 HLS (.m3u8) stream (144p-720p)
+	// 4. Any HLS (.m3u8) stream (144p-480p)
+	previewURL, previewMode := selectPreviewStream(d.Formats)
 
 	return &RemoteMediaInfo{
 		ID:            d.ID,
@@ -346,9 +339,77 @@ func parseDumpJSON(rawURL string, data []byte) (*RemoteMediaInfo, error) {
 		Extractor:     d.Extractor,
 		Chapters:      d.Chapters,
 		Heatmap:       d.Heatmap,
-		PreviewHLSURL: previewHLS,
+		PreviewHLSURL: previewURL,
+		PreviewMode:   previewMode,
 		CaptionLangs:  langs,
 	}, nil
+}
+
+func selectPreviewStream(formats []rawFormat) (string, string) {
+	pickProgressive := func(requireAVC bool) string {
+		bestURL := ""
+		bestH := 0
+		for _, f := range formats {
+			if f.URL == "" || f.VCodec == "" || f.VCodec == "none" || f.ACodec == "" || f.ACodec == "none" {
+				continue
+			}
+			proto := strings.ToLower(f.Protocol)
+			if proto != "https" && proto != "http" {
+				continue
+			}
+			if !strings.EqualFold(f.Ext, "mp4") {
+				continue
+			}
+			if requireAVC && !strings.HasPrefix(strings.ToLower(f.VCodec), "avc1") && !strings.HasPrefix(strings.ToLower(f.VCodec), "h264") {
+				continue
+			}
+			h := f.Height
+			if h == 0 {
+				h = 360
+			}
+			if h <= 720 && h >= bestH {
+				bestH = h
+				bestURL = f.URL
+			}
+		}
+		return bestURL
+	}
+
+	if u := pickProgressive(true); u != "" {
+		return u, "progressive"
+	}
+	if u := pickProgressive(false); u != "" {
+		return u, "progressive"
+	}
+
+	pickHLS := func(requireAVC bool, maxH int) string {
+		bestURL := ""
+		bestH := 0
+		for _, f := range formats {
+			if f.URL == "" || f.VCodec == "" || f.VCodec == "none" {
+				continue
+			}
+			if !strings.Contains(strings.ToLower(f.Protocol), "m3u8") {
+				continue
+			}
+			if requireAVC && !strings.HasPrefix(strings.ToLower(f.VCodec), "avc1") && !strings.HasPrefix(strings.ToLower(f.VCodec), "h264") {
+				continue
+			}
+			if f.Height >= 144 && f.Height <= maxH && f.Height >= bestH {
+				bestH = f.Height
+				bestURL = f.URL
+			}
+		}
+		return bestURL
+	}
+
+	if u := pickHLS(true, 720); u != "" {
+		return u, "hls"
+	}
+	if u := pickHLS(false, 480); u != "" {
+		return u, "hls"
+	}
+	return "", ""
 }
 
 func (s *Service) loadCachedInfo(path string, maxAge time.Duration) (*RemoteMediaInfo, bool) {
@@ -362,6 +423,10 @@ func (s *Service) loadCachedInfo(path string, maxAge time.Duration) (*RemoteMedi
 	}
 	var info RemoteMediaInfo
 	if err := json.Unmarshal(raw, &info); err != nil {
+		return nil, false
+	}
+	// Invalidate older cache entries created before PreviewMode selection was added
+	if info.PreviewHLSURL != "" && info.PreviewMode == "" {
 		return nil, false
 	}
 	return &info, true

@@ -225,15 +225,15 @@ func (e *Exporter) buildFFmpegArgs(localFile, tmpPath string, duration float64, 
 		return append(base, "-vn", "-c:a", "libmp3lame", "-b:a", "320k", tmpPath), false
 	}
 
-	// 2. Animated GIF preset (high-quality palettegen/paletteuse, 15fps, 480px width, honors crop and blur_bg)
+	// 2. Animated GIF preset (high-quality palettegen/paletteuse, 15fps, 480px width, honors crop/cropOffset, blur_bg, split_lr)
 	if preset == PresetGIF {
-		filter := buildGIFFilter(clip.AspectRatio, clip.ReframeStyle, assPath)
+		filter := buildGIFFilter(clip.AspectRatio, clip.ReframeStyle, clip.CropOffset, assPath)
 		return append(base, "-an", "-filter_complex", filter, "-map", "[gifout]", "-loop", "0", tmpPath), false
 	}
 
 	// 3. ProRes 422 LT editing preset
 	if preset == PresetProRes {
-		args := append(base, e.videoFilterArgs(clip.AspectRatio, clip.ReframeStyle, assPath)...)
+		args := append(base, e.videoFilterArgs(clip.AspectRatio, clip.ReframeStyle, clip.CropOffset, assPath)...)
 		args = append(args,
 			"-c:v", "prores_ks", "-profile:v", "1", "-pix_fmt", "yuv422p10le",
 			"-c:a", "pcm_s16le",
@@ -254,7 +254,7 @@ func (e *Exporter) buildFFmpegArgs(localFile, tmpPath string, duration float64, 
 	}
 
 	// 5. Precise Cut MP4 or Discord 10MB auto-fit
-	args := append(base, e.videoFilterArgs(clip.AspectRatio, clip.ReframeStyle, assPath)...)
+	args := append(base, e.videoFilterArgs(clip.AspectRatio, clip.ReframeStyle, clip.CropOffset, assPath)...)
 	if preset == PresetDiscord10M {
 		vBitrateK := discordVideoKbps
 		aBitrateK := discordAudioKbps
@@ -299,7 +299,7 @@ func (e *Exporter) buildSoftwareMP4Args(localFile, tmpPath string, duration floa
 		"-i", localFile,
 		"-t", fmt.Sprintf("%.3f", duration),
 	}
-	args = append(args, e.videoFilterArgs(clip.AspectRatio, clip.ReframeStyle, assPath)...)
+	args = append(args, e.videoFilterArgs(clip.AspectRatio, clip.ReframeStyle, clip.CropOffset, assPath)...)
 	args = append(args,
 		"-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
 		"-c:a", "aac", "-b:a", "192k",
@@ -309,8 +309,8 @@ func (e *Exporter) buildSoftwareMP4Args(localFile, tmpPath string, duration floa
 	return args
 }
 
-// videoFilterArgs returns either -vf or -filter_complex (for blur_bg) plus optional ASS subtitle burn-in.
-func (e *Exporter) videoFilterArgs(aspect AspectRatio, style ReframeStyle, assPath string) []string {
+// videoFilterArgs returns either -vf or -filter_complex (for blur_bg / split_lr) plus optional ASS subtitle burn-in.
+func (e *Exporter) videoFilterArgs(aspect AspectRatio, style ReframeStyle, cropOffset float64, assPath string) []string {
 	if style == ReframeBlurBG && (aspect == AspectVertical || aspect == AspectSquare) {
 		outW, outH := 1080, 1920
 		if aspect == AspectSquare {
@@ -326,7 +326,22 @@ func (e *Exporter) videoFilterArgs(aspect AspectRatio, style ReframeStyle, assPa
 		return []string{"-filter_complex", complex, "-map", "[vout]", "-map", "0:a?"}
 	}
 
-	vf := buildVideoFilter(aspect)
+	if style == ReframeSplitLR && (aspect == AspectVertical || aspect == AspectSquare) {
+		outW, halfH := 1080, 960
+		if aspect == AspectSquare {
+			outW, halfH = 1080, 540
+		}
+		topChain := fmt.Sprintf("[0:v]crop=trunc(iw/4)*2:trunc(ih/2)*2:0:0,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d[top]", outW, halfH, outW, halfH)
+		botChain := fmt.Sprintf("[0:v]crop=trunc(iw/4)*2:trunc(ih/2)*2:trunc(iw/4)*2:0,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d[bot]", outW, halfH, outW, halfH)
+		stack := "[top][bot]vstack=inputs=2"
+		if assPath != "" {
+			stack += ",ass=" + escapeFilterPath(assPath)
+		}
+		complex := fmt.Sprintf("%s;%s;%s[vout]", topChain, botChain, stack)
+		return []string{"-filter_complex", complex, "-map", "[vout]", "-map", "0:a?"}
+	}
+
+	vf := buildVideoFilter(aspect, cropOffset)
 	if assPath != "" {
 		vf += ",ass=" + escapeFilterPath(assPath)
 	}
@@ -335,7 +350,7 @@ func (e *Exporter) videoFilterArgs(aspect AspectRatio, style ReframeStyle, assPa
 
 const discordMaxBytes = 10 * 1024 * 1024
 
-func buildGIFFilter(aspect AspectRatio, style ReframeStyle, assPath string) string {
+func buildGIFFilter(aspect AspectRatio, style ReframeStyle, cropOffset float64, assPath string) string {
 	if style == ReframeBlurBG && (aspect == AspectVertical || aspect == AspectSquare) {
 		outW, outH := 480, 854
 		if aspect == AspectSquare {
@@ -350,7 +365,21 @@ func buildGIFFilter(aspect AspectRatio, style ReframeStyle, assPath string) stri
 		return fmt.Sprintf("%s;%s;%s,fps=15,split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer[gifout]", bgChain, fgChain, overlay)
 	}
 
-	base := buildVideoFilter(aspect) + ",fps=15,scale='min(480,iw)':-2:flags=lanczos"
+	if style == ReframeSplitLR && (aspect == AspectVertical || aspect == AspectSquare) {
+		outW, halfH := 480, 426
+		if aspect == AspectSquare {
+			outW, halfH = 480, 240
+		}
+		topChain := fmt.Sprintf("[0:v]crop=trunc(iw/4)*2:trunc(ih/2)*2:0:0,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d[top]", outW, halfH, outW, halfH)
+		botChain := fmt.Sprintf("[0:v]crop=trunc(iw/4)*2:trunc(ih/2)*2:trunc(iw/4)*2:0,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d[bot]", outW, halfH, outW, halfH)
+		stack := "[top][bot]vstack=inputs=2"
+		if assPath != "" {
+			stack += ",ass=" + escapeFilterPath(assPath)
+		}
+		return fmt.Sprintf("%s;%s;%s,fps=15,split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer[gifout]", topChain, botChain, stack)
+	}
+
+	base := buildVideoFilter(aspect, cropOffset) + ",fps=15,scale='min(480,iw)':-2:flags=lanczos"
 	if assPath != "" {
 		base += ",ass=" + escapeFilterPath(assPath)
 	}
@@ -470,13 +499,20 @@ func (e *Exporter) selectVideoEncoder() (string, []string) {
 }
 
 // buildVideoFilter enforces mod-2 even dimensions (required by VideoToolbox & YUV420p)
-// and crops both landscape and ultra-tall portrait inputs accurately to target aspect ratios.
-func buildVideoFilter(aspect AspectRatio) string {
+// and crops both landscape and ultra-tall portrait inputs accurately with customizable horizontal crop focus (-1..+1).
+func buildVideoFilter(aspect AspectRatio, cropOffset float64) string {
+	if cropOffset < -1 {
+		cropOffset = -1
+	} else if cropOffset > 1 {
+		cropOffset = 1
+	}
+	// Map [-1, +1] -> [0.0, 1.0] where 0.0 = left edge, 0.5 = center, 1.0 = right edge
+	xFrac := (cropOffset + 1.0) / 2.0
 	switch aspect {
 	case AspectVertical:
-		return "crop=trunc(min(iw\\,ih*9/16)/2)*2:trunc(min(ih\\,iw*16/9)/2)*2,scale=trunc(iw/2)*2:trunc(ih/2)*2"
+		return fmt.Sprintf("crop=trunc(min(iw\\,ih*9/16)/2)*2:trunc(min(ih\\,iw*16/9)/2)*2:trunc((iw-ow)*%.4f/2)*2:trunc((ih-oh)/2)*2,scale=trunc(iw/2)*2:trunc(ih/2)*2", xFrac)
 	case AspectSquare:
-		return "crop=trunc(min(iw\\,ih)/2)*2:trunc(min(iw\\,ih)/2)*2"
+		return fmt.Sprintf("crop=trunc(min(iw\\,ih)/2)*2:trunc(min(iw\\,ih)/2)*2:trunc((iw-ow)*%.4f/2)*2:trunc((ih-oh)/2)*2", xFrac)
 	default:
 		return "scale=trunc(iw/2)*2:trunc(ih/2)*2"
 	}

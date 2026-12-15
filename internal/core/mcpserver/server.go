@@ -25,7 +25,8 @@ type ClipInput struct {
 	StartTime    float64 `json:"start_time" jsonschema:"Start timestamp in seconds"`
 	EndTime      float64 `json:"end_time" jsonschema:"End timestamp in seconds"`
 	AspectRatio  string  `json:"aspect_ratio,omitempty" jsonschema:"'original', '9:16', or '1:1'"`
-	ReframeStyle string  `json:"reframe_style,omitempty" jsonschema:"'crop' or 'blur_bg' (for 9:16 / 1:1)"`
+	ReframeStyle string  `json:"reframe_style,omitempty" jsonschema:"'crop', 'blur_bg', or 'split_lr' (for 9:16 / 1:1)"`
+	CropOffset   float64 `json:"crop_offset,omitempty" jsonschema:"Horizontal crop focus for 'crop' style: -1.0 (left), 0.0 (center), +1.0 (right)"`
 	Preset       string  `json:"preset,omitempty" jsonschema:"'mp4', 'discord_10mb', 'gif', 'audio_mp3', or 'editing_prores'"`
 	Mode         string  `json:"mode,omitempty" jsonschema:"'fast_cut' or 'precise_cut'"`
 	BurnCaptions bool    `json:"burn_captions,omitempty" jsonschema:"Burn styled creator captions into exported clip"`
@@ -415,8 +416,17 @@ func validateClipInputs(source string, inputs []ClipInput) ([]queue.ClipSpec, st
 			mode = queue.ModePreciseCut
 		}
 		style := queue.ReframeCrop
-		if c.ReframeStyle == string(queue.ReframeBlurBG) {
+		switch c.ReframeStyle {
+		case string(queue.ReframeBlurBG):
 			style = queue.ReframeBlurBG
+		case string(queue.ReframeSplitLR):
+			style = queue.ReframeSplitLR
+		}
+		cropOffset := c.CropOffset
+		if cropOffset < -1 {
+			cropOffset = -1
+		} else if cropOffset > 1 {
+			cropOffset = 1
 		}
 		preset := queue.PresetMP4
 		switch c.Preset {
@@ -440,6 +450,7 @@ func validateClipInputs(source string, inputs []ClipInput) ([]queue.ClipSpec, st
 			Mode:         mode,
 			AspectRatio:  ar,
 			ReframeStyle: style,
+			CropOffset:   cropOffset,
 			Preset:       preset,
 			Quality:      "1080",
 			BurnCaptions: c.BurnCaptions,

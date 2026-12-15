@@ -24,8 +24,9 @@ const (
 type ReframeStyle string
 
 const (
-	ReframeCrop   ReframeStyle = "crop"
-	ReframeBlurBG ReframeStyle = "blur_bg"
+	ReframeCrop    ReframeStyle = "crop"
+	ReframeBlurBG  ReframeStyle = "blur_bg"
+	ReframeSplitLR ReframeStyle = "split_lr" // Left half stacked on top, right half stacked on bottom
 )
 
 type ExportPreset string
@@ -56,7 +57,8 @@ type ClipSpec struct {
 	EndTime      float64        `json:"endTime"`
 	Mode         ExportMode     `json:"mode"`
 	AspectRatio  AspectRatio    `json:"aspectRatio"`
-	ReframeStyle ReframeStyle   `json:"reframeStyle,omitempty"` // "crop" or "blur_bg"
+	ReframeStyle ReframeStyle   `json:"reframeStyle,omitempty"` // "crop", "blur_bg", or "split_lr"
+	CropOffset   float64        `json:"cropOffset,omitempty"`   // -1.0 (left) to 0.0 (center) to +1.0 (right) for crop focus
 	Preset       ExportPreset   `json:"preset,omitempty"`       // "mp4", "discord_10mb", "gif", "audio_mp3", "editing_prores"
 	Quality      string         `json:"quality"`                // e.g. "2160", "1080", "720"
 	BurnCaptions bool           `json:"burnCaptions,omitempty"`

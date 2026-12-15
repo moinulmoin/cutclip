@@ -24,9 +24,14 @@ export interface ClipSpec {
     "aspectRatio": AspectRatio;
 
     /**
-     * "crop" or "blur_bg"
+     * "crop", "blur_bg", or "split_lr"
      */
     "reframeStyle"?: ReframeStyle;
+
+    /**
+     * -1.0 (left) to 0.0 (center) to +1.0 (right) for crop focus
+     */
+    "cropOffset"?: number;
 
     /**
      * "mp4", "discord_10mb", "gif", "audio_mp3", "editing_prores"
@@ -120,4 +125,9 @@ export enum ReframeStyle {
 
     ReframeCrop = "crop",
     ReframeBlurBG = "blur_bg",
+
+    /**
+     * Left half stacked on top, right half stacked on bottom
+     */
+    ReframeSplitLR = "split_lr",
 };

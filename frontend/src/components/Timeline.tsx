@@ -9,7 +9,8 @@ export interface StagedClipRange {
   endTime: number;
   mode: "fast_cut" | "precise_cut";
   aspectRatio: "original" | "9:16" | "1:1";
-  reframeStyle: "crop" | "blur_bg";
+  reframeStyle: "crop" | "blur_bg" | "split_lr";
+  cropOffset: number;
   preset: "mp4" | "discord_10mb" | "gif" | "audio_mp3" | "editing_prores";
   quality: string;
   burnCaptions: boolean;

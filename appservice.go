@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 
 	"github.com/moinulmoin/cutclip/internal/core/captions"
@@ -389,6 +390,15 @@ func (s *CutClipService) loadRemoteURLCtx(ctx context.Context, rawURL string) (*
 		return nil, err
 	}
 
+	playbackMode := info.PreviewMode
+	if playbackMode == "" && info.PreviewHLSURL != "" {
+		if strings.Contains(info.PreviewHLSURL, ".m3u8") || strings.Contains(info.PreviewHLSURL, "hls_playlist") {
+			playbackMode = "hls"
+		} else {
+			playbackMode = "progressive"
+		}
+	}
+
 	return &LoadedSource{
 		SourceType:   "remote",
 		SourcePath:   info.URL,
@@ -398,7 +408,7 @@ func (s *CutClipService) loadRemoteURLCtx(ctx context.Context, rawURL string) (*
 		Duration:     info.Duration,
 		Thumbnail:    info.Thumbnail,
 		StreamURL:    info.PreviewHLSURL,
-		PlaybackMode: "hls",
+		PlaybackMode: playbackMode,
 		Chapters:     info.Chapters,
 		Heatmap:      info.Heatmap,
 		CaptionLangs: info.CaptionLangs,

@@ -59,8 +59,11 @@ export default function App() {
 
   // Media preview & timeline state
   const videoRef = useRef<HTMLVideoElement>(null);
+  const videoFrameRef = useRef<HTMLDivElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [videoError, setVideoError] = useState<string | null>(null);
+  const [videoDims, setVideoDims] = useState<{ w: number; h: number }>({ w: 16, h: 9 });
   const [currentTime, setCurrentTime] = useState(0);
   const [inPoint, setInPoint] = useState(0);
   const [outPoint, setOutPoint] = useState(15);
@@ -79,7 +82,8 @@ export default function App() {
   const [clips, setClips] = useState<StagedClipRange[]>([]);
   const [exportMode, setExportMode] = useState<"fast_cut" | "precise_cut">("fast_cut");
   const [aspectRatio, setAspectRatio] = useState<"original" | "9:16" | "1:1">("original");
-  const [reframeStyle, setReframeStyle] = useState<"crop" | "blur_bg">("crop");
+  const [reframeStyle, setReframeStyle] = useState<"crop" | "blur_bg" | "split_lr">("crop");
+  const [cropOffset, setCropOffset] = useState<number>(0); // -1 (left) .. 0 (center) .. +1 (right)
   const [preset, setPreset] = useState<"mp4" | "discord_10mb" | "gif" | "audio_mp3" | "editing_prores">("mp4");
   const [quality, setQuality] = useState("1080");
   const [outputDir, setOutputDir] = useState("");
@@ -155,6 +159,7 @@ export default function App() {
         mode: (c.mode as any) || "precise_cut",
         aspectRatio: (c.aspectRatio as any) || "original",
         reframeStyle: (c.reframeStyle as any) || "crop",
+        cropOffset: typeof c.cropOffset === "number" ? c.cropOffset : 0,
         preset: (c.preset as any) || "mp4",
         quality: c.quality || "1080",
         burnCaptions: !!c.burnCaptions,
@@ -213,26 +218,44 @@ export default function App() {
     return () => clearInterval(id);
   }, [cooldown?.active]);
 
-  // Bind loaded source stream (supports native Range MP4 + hls.js for remote HLS on WebView2/WKWebView)
+  // Bind loaded source stream (progressive H.264+AAC MP4 or native HLS on WKWebView, hls.js fallback on WebView2)
   useEffect(() => {
     const video = videoRef.current;
     if (hlsRef.current) {
       hlsRef.current.destroy();
       hlsRef.current = null;
     }
+    setVideoError(null);
+    setIsPlaying(false);
+    setCurrentTime(0);
+    if (source?.width && source?.height) {
+      setVideoDims({ w: source.width, h: source.height });
+    } else {
+      setVideoDims({ w: 16, h: 9 });
+    }
     if (!video || !source?.streamUrl) return;
 
-    const isHLS = source.playbackMode === "hls" || source.streamUrl.includes(".m3u8");
-    if (isHLS && Hls.isSupported()) {
+    const isHLS =
+      source.playbackMode === "hls" ||
+      (source.playbackMode !== "progressive" &&
+        (source.streamUrl.includes(".m3u8") || source.streamUrl.includes("hls_playlist")));
+    const canNativeHLS = video.canPlayType("application/vnd.apple.mpegurl") !== "";
+
+    if (isHLS && !canNativeHLS && Hls.isSupported()) {
       const hls = new Hls({ enableWorker: true });
+      hls.on(Hls.Events.ERROR, (_ev, data) => {
+        if (data.fatal) {
+          setIsPlaying(false);
+          setVideoError("Preview stream failed to load — timeline & export still work.");
+        }
+      });
       hls.loadSource(source.streamUrl);
       hls.attachMedia(video);
       hlsRef.current = hls;
     } else {
       video.src = source.streamUrl;
+      video.load();
     }
-    setIsPlaying(false);
-    setCurrentTime(0);
 
     return () => {
       if (hlsRef.current) {
@@ -284,25 +307,28 @@ export default function App() {
 
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
-    if (!v) return;
+    if (!v || videoError) return;
     previewingSelectionRef.current = false;
     if (v.paused) {
-      v.play().catch(() => {});
+      v.play().catch(() => {
+        setIsPlaying(false);
+      });
     } else {
       v.pause();
     }
-  }, []);
+  }, [videoError]);
 
   const handlePlaySelection = useCallback(() => {
     const v = videoRef.current;
-    if (!v || !source || outPoint <= inPoint) return;
+    if (!v || !source || videoError || outPoint <= inPoint) return;
     previewingSelectionRef.current = true;
     v.currentTime = inPoint;
     setCurrentTime(inPoint);
     v.play().catch(() => {
       previewingSelectionRef.current = false;
+      setIsPlaying(false);
     });
-  }, [source, inPoint, outPoint]);
+  }, [source, videoError, inPoint, outPoint]);
 
   // NLE Keyboard shortcuts: Space, I, O, Left/Right
   useEffect(() => {
@@ -498,6 +524,7 @@ export default function App() {
       mode: exportMode,
       aspectRatio,
       reframeStyle,
+      cropOffset,
       preset,
       quality,
       burnCaptions: burnCaptions && captionCues.length > 0,
@@ -517,6 +544,7 @@ export default function App() {
       mode: exportMode,
       aspectRatio,
       reframeStyle,
+      cropOffset,
       preset,
       quality,
       burnCaptions: burnCaptions && captionCues.length > 0,
@@ -540,6 +568,7 @@ export default function App() {
               mode: exportMode,
               aspectRatio,
               reframeStyle,
+              cropOffset,
               preset,
               quality,
               burnCaptions: burnCaptions && captionCues.length > 0,
@@ -561,6 +590,7 @@ export default function App() {
           mode: c.mode as any,
           aspectRatio: c.aspectRatio as any,
           reframeStyle: c.reframeStyle as any,
+          cropOffset: c.cropOffset,
           preset: c.preset as any,
           quality: c.quality,
           burnCaptions: c.burnCaptions,
@@ -786,64 +816,78 @@ export default function App() {
 
           {!source ? (
             <div className="flex flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-[#0F131D]/70 p-8 text-center transition hover:border-indigo-400/40">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-500/15 text-indigo-400 shadow-inner">
-                <Scissors className="h-7 w-7" />
-              </div>
-              <h2 className="mt-4 text-lg font-semibold text-white">Drop a video or paste a link to start clipping</h2>
-              <p className="mt-1 max-w-lg text-xs text-zinc-400">
-                Drag any MP4, MOV, MKV, or WebM straight into this window, or paste a YouTube / web URL below.
-              </p>
-
-              {/* Center Hero URL Input */}
-              <div className="mt-5 flex w-full max-w-lg items-center gap-2">
-                <div className="relative flex-1">
-                  <Link2 className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-500" />
-                  <input
-                    type="url"
-                    value={urlInput}
-                    onChange={(e) => setUrlInput(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && handleLoadURL()}
-                    placeholder="https://youtube.com/watch?v=..."
-                    className="w-full rounded-xl border border-white/12 bg-[#090B10] py-2.5 pr-24 pl-9 text-xs text-white placeholder-zinc-500 focus:border-indigo-400 focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleLoadURL}
-                    disabled={loadingSource || !urlInput.trim()}
-                    className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-400 disabled:opacity-40"
-                  >
-                    {loadingSource ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Load URL"}
-                  </button>
+              {loadingSource ? (
+                <div className="flex flex-col items-center gap-3">
+                  <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-500/15 text-indigo-400">
+                    <Loader2 className="h-7 w-7 animate-spin" />
+                  </div>
+                  <h2 className="text-base font-semibold text-white">Loading video &amp; preview stream...</h2>
+                  <p className="max-w-md text-xs text-zinc-400">
+                    Fetching title, chapters, Most Replayed heatmap, and an instant playable preview.
+                  </p>
                 </div>
-              </div>
+              ) : (
+                <>
+                  <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-500/15 text-indigo-400 shadow-inner">
+                    <Scissors className="h-7 w-7" />
+                  </div>
+                  <h2 className="mt-4 text-lg font-semibold text-white">Drop a video or paste a link to start clipping</h2>
+                  <p className="mt-1 max-w-lg text-xs text-zinc-400">
+                    Drag any MP4, MOV, MKV, or WebM straight into this window, or paste a YouTube / web URL below.
+                  </p>
 
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={handleOpenLocalFile}
-                  disabled={loadingSource}
-                  className="inline-flex items-center gap-2 rounded-lg border border-white/12 bg-white/8 px-4 py-2 text-xs font-semibold text-white hover:bg-white/12 disabled:opacity-50"
-                >
-                  <FolderOpen className="h-4 w-4 text-indigo-400" />
-                  Browse Local Video
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowMCP(true)}
-                  className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-4 py-2 text-xs font-medium text-zinc-300 hover:bg-white/10 hover:text-white"
-                >
-                  <Bot className="h-4 w-4 text-indigo-400" />
-                  Connect AI Agent (MCP)
-                </button>
-              </div>
+                  {/* Center Hero URL Input */}
+                  <div className="mt-5 flex w-full max-w-lg items-center gap-2">
+                    <div className="relative flex-1">
+                      <Link2 className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+                      <input
+                        type="url"
+                        value={urlInput}
+                        onChange={(e) => setUrlInput(e.target.value)}
+                        onKeyDown={(e) => e.key === "Enter" && handleLoadURL()}
+                        placeholder="https://youtube.com/watch?v=..."
+                        className="w-full rounded-xl border border-white/12 bg-[#090B10] py-2.5 pr-24 pl-9 text-xs text-white placeholder-zinc-500 focus:border-indigo-400 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleLoadURL}
+                        disabled={loadingSource || !urlInput.trim()}
+                        className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-400 disabled:opacity-40"
+                      >
+                        Load URL
+                      </button>
+                    </div>
+                  </div>
 
-              <div className="mt-7 flex flex-wrap items-center justify-center gap-4 text-[11px] text-zinc-500">
-                <span>1. Drop video or paste URL</span>
-                <span className="text-zinc-700">•</span>
-                <span>2. Drag timeline or press I / O</span>
-                <span className="text-zinc-700">•</span>
-                <span>3. Fast Cut MP4 or 9:16 + Captions</span>
-              </div>
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={handleOpenLocalFile}
+                      disabled={loadingSource}
+                      className="inline-flex items-center gap-2 rounded-lg border border-white/12 bg-white/8 px-4 py-2 text-xs font-semibold text-white hover:bg-white/12 disabled:opacity-50"
+                    >
+                      <FolderOpen className="h-4 w-4 text-indigo-400" />
+                      Browse Local Video
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowMCP(true)}
+                      className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-4 py-2 text-xs font-medium text-zinc-300 hover:bg-white/10 hover:text-white"
+                    >
+                      <Bot className="h-4 w-4 text-indigo-400" />
+                      Connect AI Agent (MCP)
+                    </button>
+                  </div>
+
+                  <div className="mt-7 flex flex-wrap items-center justify-center gap-4 text-[11px] text-zinc-500">
+                    <span>1. Drop video or paste URL</span>
+                    <span className="text-zinc-700">•</span>
+                    <span>2. Drag timeline or press I / O</span>
+                    <span className="text-zinc-700">•</span>
+                    <span>3. Reels 9:16, Podcast Split &amp; Captions</span>
+                  </div>
+                </>
+              )}
             </div>
           ) : (
             <>
@@ -883,47 +927,128 @@ export default function App() {
 
               {/* Video Preview Stage */}
               <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-black">
-                {source.streamUrl ? (
-                  <video
-                    ref={videoRef}
-                    playsInline
-                    onTimeUpdate={(e) => {
-                      const t = e.currentTarget.currentTime;
-                      setCurrentTime(t);
-                      if (previewingSelectionRef.current && t >= outPoint) {
-                        e.currentTarget.pause();
-                        e.currentTarget.currentTime = outPoint;
-                        previewingSelectionRef.current = false;
-                      }
-                    }}
-                    onPlay={() => setIsPlaying(true)}
-                    onPause={() => setIsPlaying(false)}
-                    onClick={togglePlay}
-                    className="max-h-full max-w-full cursor-pointer object-contain"
-                  />
+                {source.streamUrl && !videoError ? (
+                  <div
+                    ref={videoFrameRef}
+                    className="relative inline-flex max-h-full max-w-full items-center justify-center overflow-hidden"
+                  >
+                    <video
+                      ref={videoRef}
+                      playsInline
+                      poster={source.thumbnail || undefined}
+                      onLoadedMetadata={(e) => {
+                        const vw = e.currentTarget.videoWidth;
+                        const vh = e.currentTarget.videoHeight;
+                        if (vw > 0 && vh > 0) setVideoDims({ w: vw, h: vh });
+                      }}
+                      onTimeUpdate={(e) => {
+                        const t = e.currentTarget.currentTime;
+                        setCurrentTime(t);
+                        if (previewingSelectionRef.current && t >= outPoint) {
+                          e.currentTarget.pause();
+                          e.currentTarget.currentTime = outPoint;
+                          previewingSelectionRef.current = false;
+                        }
+                      }}
+                      onPlay={() => setIsPlaying(true)}
+                      onPause={() => setIsPlaying(false)}
+                      onError={() => {
+                        setIsPlaying(false);
+                        setVideoError("Preview stream unavailable — you can still mark clips & export in full quality.");
+                      }}
+                      onClick={togglePlay}
+                      className="max-h-full max-w-full cursor-pointer object-contain"
+                    />
+
+                    {/* Interactive Framing Overlays aligned directly to the video frame */}
+                    {aspectRatio !== "original" && reframeStyle === "crop" && (() => {
+                      const natAspect = videoDims.w > 0 && videoDims.h > 0 ? videoDims.w / videoDims.h : 16 / 9;
+                      const targetAspect = aspectRatio === "9:16" ? 9 / 16 : 1;
+                      const widthPct = clamp((targetAspect / natAspect) * 100, 12, 100);
+                      const maxLeftPct = Math.max(0, 100 - widthPct);
+                      const leftPct = ((cropOffset + 1) / 2) * maxLeftPct;
+
+                      const startCropDrag = (e: React.PointerEvent) => {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        const frameEl = videoFrameRef.current;
+                        if (!frameEl || maxLeftPct <= 0.1) return;
+                        const frameRect = frameEl.getBoundingClientRect();
+                        const startX = e.clientX;
+                        const startOffset = cropOffset;
+                        const usablePx = (frameRect.width * maxLeftPct) / 100;
+                        if (usablePx <= 1) return;
+
+                        const onMove = (ev: PointerEvent) => {
+                          const deltaNorm = ((ev.clientX - startX) / usablePx) * 2;
+                          setCropOffset(Number(clamp(startOffset + deltaNorm, -1, 1).toFixed(2)));
+                        };
+                        const onUp = () => {
+                          window.removeEventListener("pointermove", onMove);
+                          window.removeEventListener("pointerup", onUp);
+                        };
+                        window.addEventListener("pointermove", onMove);
+                        window.addEventListener("pointerup", onUp);
+                      };
+
+                      return (
+                        <div
+                          onPointerDown={startCropDrag}
+                          title="Drag horizontally to choose which part of the video stays in frame"
+                          style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                          className="absolute inset-y-0 cursor-ew-resize border-2 border-indigo-400 bg-indigo-500/5 shadow-[0_0_0_9999px_rgba(0,0,0,0.58)]"
+                        >
+                          <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-indigo-500/90 px-2 py-0.5 text-[10px] font-semibold text-white shadow">
+                            ↔ Drag {aspectRatio} Focus
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {aspectRatio !== "original" && reframeStyle === "split_lr" && (
+                      <div className="pointer-events-none absolute inset-0 flex">
+                        <div className="flex flex-1 items-start justify-center border-r-2 border-dashed border-amber-400/90 bg-amber-500/5 pt-2">
+                          <span className="rounded-full bg-black/75 px-2.5 py-0.5 text-[10px] font-semibold text-amber-300 ring-1 ring-amber-400/40">
+                            LEFT → TOP HALF
+                          </span>
+                        </div>
+                        <div className="flex flex-1 items-start justify-center bg-indigo-500/5 pt-2">
+                          <span className="rounded-full bg-black/75 px-2.5 py-0.5 text-[10px] font-semibold text-indigo-300 ring-1 ring-indigo-400/40">
+                            RIGHT → BOTTOM HALF
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {aspectRatio !== "original" && reframeStyle === "blur_bg" && (
+                      <div className="pointer-events-none absolute inset-0 border-2 border-dashed border-indigo-400/70">
+                        <span className="absolute top-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-black/75 px-2.5 py-0.5 text-[10px] font-semibold text-indigo-200 ring-1 ring-indigo-400/40">
+                          {aspectRatio} Full Width + Blurred Background
+                        </span>
+                      </div>
+                    )}
+                  </div>
                 ) : (
                   <div className="flex flex-col items-center gap-2 p-6 text-center">
                     {source.thumbnail && (
                       <img src={source.thumbnail} alt="" className="max-h-48 rounded-lg opacity-80" />
                     )}
-                    <p className="text-xs text-zinc-400">
-                      Remote preview stream unavailable — use timeline, chapters & Auto-Highlights below to mark clips.
+                    <p className="max-w-md text-xs text-zinc-400">
+                      {videoError ||
+                        "Remote preview stream unavailable — use timeline, chapters & Auto-Highlights below to mark clips."}
                     </p>
                   </div>
                 )}
 
-                {/* Visual Crop / Blur-BG Guide */}
-                {aspectRatio !== "original" && (
-                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                    <div
-                      className={`h-[92%] border-2 border-dashed border-indigo-400/90 ${
-                        reframeStyle === "blur_bg"
-                          ? "bg-indigo-500/10"
-                          : "bg-indigo-500/5 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]"
-                      } ${aspectRatio === "9:16" ? "aspect-[9/16]" : "aspect-square"}`}
-                    />
+                {loadingSource && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/70 backdrop-blur-xs">
+                    <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-[#121621] px-4 py-2.5 text-xs font-medium text-white shadow-xl">
+                      <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
+                      Loading new video...
+                    </div>
                   </div>
                 )}
+
                 {/* Live Burn-in Caption Preview */}
                 {activeCaption && (
                   <div className="pointer-events-none absolute right-6 bottom-5 left-6 flex justify-center">
@@ -1061,6 +1186,77 @@ export default function App() {
             <div className="flex min-h-0 flex-1 flex-col">
               {/* Export Settings */}
               <div className="space-y-3 border-b border-white/8 p-3.5 text-xs">
+                {/* 1-Click Clipper Workflow Presets */}
+                <div>
+                  <span className="text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+                    Quick Clipper Setup
+                  </span>
+                  <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreset("mp4");
+                        setAspectRatio("original");
+                        setExportMode("fast_cut");
+                      }}
+                      className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
+                        preset === "mp4" && aspectRatio === "original"
+                          ? "border-indigo-400/60 bg-indigo-500/20 text-indigo-200"
+                          : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
+                      }`}
+                    >
+                      Quick Clip (Free)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreset("mp4");
+                        setAspectRatio("9:16");
+                        setReframeStyle("crop");
+                        setExportMode("precise_cut");
+                      }}
+                      className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
+                        preset === "mp4" && aspectRatio === "9:16" && reframeStyle !== "split_lr"
+                          ? "border-indigo-400/60 bg-indigo-500/20 text-indigo-200"
+                          : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
+                      }`}
+                    >
+                      Reels / TikTok 9:16
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreset("mp4");
+                        setAspectRatio("9:16");
+                        setReframeStyle("split_lr");
+                        setExportMode("precise_cut");
+                      }}
+                      className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
+                        preset === "mp4" && aspectRatio === "9:16" && reframeStyle === "split_lr"
+                          ? "border-amber-400/60 bg-amber-500/15 text-amber-200"
+                          : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
+                      }`}
+                    >
+                      Podcast Split L/R
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreset("discord_10mb");
+                        setAspectRatio("original");
+                        setExportMode("precise_cut");
+                      }}
+                      className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
+                        preset === "discord_10mb"
+                          ? "border-indigo-400/60 bg-indigo-500/20 text-indigo-200"
+                          : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
+                      }`}
+                    >
+                      Discord &lt;10MB
+                    </button>
+                  </div>
+                </div>
+
                 {/* Export Preset */}
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-medium text-zinc-400">Format Preset</span>
@@ -1134,29 +1330,69 @@ export default function App() {
                     </div>
 
                     {aspectRatio !== "original" && (
-                      <div className="grid grid-cols-2 gap-1.5 pt-0.5">
-                        <button
-                          type="button"
-                          onClick={() => setReframeStyle("crop")}
-                          className={`rounded-md border py-1 text-[11px] font-medium ${
-                            reframeStyle === "crop"
-                              ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
-                              : "border-white/8 bg-white/5 text-zinc-400"
-                          }`}
-                        >
-                          Center Crop
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setReframeStyle("blur_bg")}
-                          className={`rounded-md border py-1 text-[11px] font-medium ${
-                            reframeStyle === "blur_bg"
-                              ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
-                              : "border-white/8 bg-white/5 text-zinc-400"
-                          }`}
-                        >
-                          Blur Background
-                        </button>
+                      <div className="space-y-1.5 pt-0.5">
+                        <div className="grid grid-cols-3 gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setReframeStyle("crop")}
+                            className={`rounded-md border py-1 text-[11px] font-medium ${
+                              reframeStyle === "crop"
+                                ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
+                                : "border-white/8 bg-white/5 text-zinc-400"
+                            }`}
+                          >
+                            Crop Focus
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setReframeStyle("blur_bg")}
+                            className={`rounded-md border py-1 text-[11px] font-medium ${
+                              reframeStyle === "blur_bg"
+                                ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
+                                : "border-white/8 bg-white/5 text-zinc-400"
+                            }`}
+                          >
+                            Blur BG
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setReframeStyle("split_lr")}
+                            title="Stack left half on top and right half on bottom (great for 2-person podcasts)"
+                            className={`rounded-md border py-1 text-[11px] font-medium ${
+                              reframeStyle === "split_lr"
+                                ? "border-amber-400/50 bg-amber-500/15 text-amber-200"
+                                : "border-white/8 bg-white/5 text-zinc-400"
+                            }`}
+                          >
+                            Split L/R
+                          </button>
+                        </div>
+
+                        {reframeStyle === "crop" && (
+                          <div className="flex items-center justify-between gap-1.5 rounded-md border border-white/8 bg-[#0A0C12] px-2 py-1">
+                            <span className="text-[10px] text-zinc-400">Frame</span>
+                            <div className="flex items-center gap-1">
+                              {[
+                                { label: "Left", val: -1 },
+                                { label: "Center", val: 0 },
+                                { label: "Right", val: 1 },
+                              ].map((pos) => (
+                                <button
+                                  key={pos.label}
+                                  type="button"
+                                  onClick={() => setCropOffset(pos.val)}
+                                  className={`rounded px-2 py-0.5 text-[10px] font-medium ${
+                                    Math.abs(cropOffset - pos.val) < 0.15
+                                      ? "bg-indigo-500/30 text-indigo-200"
+                                      : "text-zinc-400 hover:bg-white/8 hover:text-white"
+                                  }`}
+                                >
+                                  {pos.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1281,7 +1517,17 @@ export default function App() {
                               ? c.mode === "fast_cut"
                                 ? "Fast"
                                 : "Precise"
-                              : `${c.aspectRatio} ${c.reframeStyle === "blur_bg" ? "Blur" : "Crop"}`}
+                              : `${c.aspectRatio} ${
+                                  c.reframeStyle === "blur_bg"
+                                    ? "Blur"
+                                    : c.reframeStyle === "split_lr"
+                                      ? "Split L/R"
+                                      : c.cropOffset < -0.25
+                                        ? "Left"
+                                        : c.cropOffset > 0.25
+                                          ? "Right"
+                                          : "Crop"
+                                }`}
                         </span>
                       </div>
                     </div>

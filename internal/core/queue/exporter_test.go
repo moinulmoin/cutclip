@@ -185,7 +185,7 @@ func TestExporterFastAndPreciseCutIntegration(t *testing.T) {
 	}
 
 	// 6. GIF with Blur-BG 9:16 must honor blur_bg filtergraph and succeed
-	gifBlurFilter := buildGIFFilter(AspectVertical, ReframeBlurBG, "")
+	gifBlurFilter := buildGIFFilter(AspectVertical, ReframeBlurBG, 0, "")
 	if !strings.Contains(gifBlurFilter, "boxblur=") || !strings.Contains(gifBlurFilter, "overlay=") {
 		t.Fatalf("expected GIF blur_bg filtergraph to include boxblur+overlay, got: %s", gifBlurFilter)
 	}
@@ -199,6 +199,42 @@ func TestExporterFastAndPreciseCutIntegration(t *testing.T) {
 	}, outDir, nil)
 	if err != nil || filepath.Ext(gifBlurOut) != ".gif" {
 		t.Fatalf("GIF blur_bg export failed: out=%s err=%v", gifBlurOut, err)
+	}
+
+	// 6b. Split-Screen Podcast Stack (Left/Right -> Top/Bottom 1080x1920) & Custom CropOffset (-1 left / +1 right)
+	splitOut, err := exp.ExportClip(context.Background(), fixture, "Demo Video", ClipSpec{
+		Name:         "Podcast Split",
+		StartTime:    0.5,
+		EndTime:      1.8,
+		Mode:         ModePreciseCut,
+		AspectRatio:  AspectVertical,
+		ReframeStyle: ReframeSplitLR,
+		Preset:       PresetMP4,
+	}, outDir, nil)
+	if err != nil {
+		t.Fatalf("SplitLR 9:16 export failed: %v", err)
+	}
+	splitProbe, err := media.Probe(context.Background(), eng, splitOut)
+	if err != nil || splitProbe.Width != 1080 || splitProbe.Height != 1920 {
+		t.Fatalf("expected 1080x1920 SplitLR output, got %+v err=%v", splitProbe, err)
+	}
+
+	leftCropOut, err := exp.ExportClip(context.Background(), fixture, "Demo Video", ClipSpec{
+		Name:         "Left Speaker",
+		StartTime:    0.5,
+		EndTime:      1.8,
+		Mode:         ModePreciseCut,
+		AspectRatio:  AspectVertical,
+		ReframeStyle: ReframeCrop,
+		CropOffset:   -1.0,
+		Preset:       PresetMP4,
+	}, outDir, nil)
+	if err != nil {
+		t.Fatalf("Left-focused 9:16 crop export failed: %v", err)
+	}
+	leftProbe, err := media.Probe(context.Background(), eng, leftCropOut)
+	if err != nil || leftProbe.Width >= leftProbe.Height {
+		t.Fatalf("expected vertical output for left crop, got %+v err=%v", leftProbe, err)
 	}
 
 	// 7. SRT sidecar must NOT overwrite an existing .srt file and must not leave orphan on failed export

@@ -127,13 +127,14 @@ func FormatSRT(cues []Cue) string {
 	return b.String()
 }
 
-// FormatCreatorASS renders bold, high-contrast creator-style ASS subtitles sized for 16:9 or 9:16.
+// FormatCreatorASS renders bold, high-contrast creator-style ASS subtitles sized for 16:9 or 9:16
+// with balanced word wrapping so lines stay comfortably inside safe margins.
 func FormatCreatorASS(cues []Cue, vertical bool) string {
 	playResX, playResY := 1920, 1080
-	fontSize, marginV := 64, 90
+	fontSize, marginLR, marginV, maxChars := 56, 80, 90, 44
 	if vertical {
 		playResX, playResY = 1080, 1920
-		fontSize, marginV = 68, 280
+		fontSize, marginLR, marginV, maxChars = 52, 72, 300, 22
 	}
 
 	var b strings.Builder
@@ -141,22 +142,44 @@ func FormatCreatorASS(cues []Cue, vertical bool) string {
 ScriptType: v4.00+
 PlayResX: %d
 PlayResY: %d
-WrapStyle: 2
+WrapStyle: 0
 ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Creator,Arial,%d,&H00FFFFFF,&H0000FFFF,&H00000000,&H96000000,-1,0,0,0,100,100,0,0,1,5,2,2,60,60,%d,1
+Style: Creator,Arial,%d,&H00FFFFFF,&H0000FFFF,&H00000000,&H96000000,-1,0,0,0,100,100,0,0,1,4,2,2,%d,%d,%d,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-`, playResX, playResY, fontSize, marginV)
+`, playResX, playResY, fontSize, marginLR, marginLR, marginV)
 
 	for _, c := range cues {
-		txt := escapeASSText(c.Text)
+		wrapped := wrapCaptionLines(c.Text, maxChars)
+		txt := escapeASSText(wrapped)
 		fmt.Fprintf(&b, "Dialogue: 0,%s,%s,Creator,,0,0,0,,%s\n", formatASSTime(c.Start), formatASSTime(c.End), txt)
 	}
 	return b.String()
+}
+
+// wrapCaptionLines breaks long subtitle cues into short, balanced lines so burned-in text
+// never clips off horizontal margins on 9:16 or 16:9 canvases.
+func wrapCaptionLines(s string, maxChars int) string {
+	words := strings.Fields(s)
+	if len(words) == 0 || maxChars <= 0 {
+		return strings.TrimSpace(s)
+	}
+	var lines []string
+	cur := words[0]
+	for _, w := range words[1:] {
+		if len(cur)+1+len(w) <= maxChars {
+			cur += " " + w
+		} else {
+			lines = append(lines, cur)
+			cur = w
+		}
+	}
+	lines = append(lines, cur)
+	return strings.Join(lines, "\n")
 }
 
 // FormatTimestampedPlain returns a compact LLM/agent-friendly timestamped transcript.

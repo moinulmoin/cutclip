@@ -400,15 +400,22 @@ func (s *CutClipService) loadRemoteURLCtx(ctx context.Context, rawURL string) (*
 		}
 	}
 
+	streamURL := info.PreviewHLSURL
+	mediaID := ""
+	if playbackMode == "progressive" && streamURL != "" && s.mediaSrv != nil {
+		mediaID, streamURL = s.mediaSrv.RegisterRemoteProxy(streamURL)
+	}
+
 	return &LoadedSource{
 		SourceType:   "remote",
+		MediaID:      mediaID,
 		SourcePath:   info.URL,
 		VideoID:      info.ID,
 		Title:        info.Title,
 		Uploader:     info.Uploader,
 		Duration:     info.Duration,
 		Thumbnail:    info.Thumbnail,
-		StreamURL:    info.PreviewHLSURL,
+		StreamURL:    streamURL,
 		PlaybackMode: playbackMode,
 		Chapters:     info.Chapters,
 		Heatmap:      info.Heatmap,
@@ -424,6 +431,19 @@ func (s *CutClipService) DetectHighlights(req HighlightRequest) ([]highlights.Ca
 	if req.SourceType == "local" && req.MediaID != "" {
 		if item, ok := s.mediaSrv.Lookup(req.MediaID); ok {
 			if p, err := s.mediaSrv.ComputeWaveformPeaks(context.Background(), item, 500); err == nil && p != nil {
+				audioPeaks = p.Peaks
+			}
+		}
+	} else if req.SourceType == "remote" && len(req.Heatmap) == 0 && len(req.Chapters) == 0 && req.MediaID != "" {
+		// When a YouTube video has no Most Replayed heatmap or chapters, scan audio energy from its lightweight preview stream.
+		if remoteStream, ok := s.mediaSrv.LookupRemote(req.MediaID); ok && remoteStream != "" {
+			tmpReg := &media.RegisteredMedia{
+				ID:           "remote-" + req.MediaID,
+				SourcePath:   remoteStream,
+				PlaybackPath: remoteStream,
+				Probe:        &media.ProbeInfo{Duration: req.Duration},
+			}
+			if p, err := s.mediaSrv.ComputeWaveformPeaks(context.Background(), tmpReg, 300); err == nil && p != nil {
 				audioPeaks = p.Peaks
 			}
 		}

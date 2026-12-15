@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net"
 	"net/http"
@@ -58,7 +59,9 @@ type Server struct {
 	listener net.Listener
 	httpSrv  *http.Server
 
-	registry map[string]*RegisteredMedia
+	registry     map[string]*RegisteredMedia
+	remoteURLs   map[string]string
+	remoteClient *http.Client
 }
 
 func NewServer(engines *engine.Manager, cacheDir string, logger *logging.Logger) (*Server, error) {
@@ -77,9 +80,11 @@ func NewServer(engines *engine.Manager, cacheDir string, logger *logging.Logger)
 		cacheDir: cacheDir,
 		logger:   logger,
 		token:    hex.EncodeToString(tokBytes),
-		addr:     ln.Addr().String(),
-		listener: ln,
-		registry: make(map[string]*RegisteredMedia),
+		addr:         ln.Addr().String(),
+		listener:     ln,
+		registry:     make(map[string]*RegisteredMedia),
+		remoteURLs:   make(map[string]string),
+		remoteClient: &http.Client{Timeout: 0},
 	}
 
 	mux := http.NewServeMux()
@@ -171,6 +176,27 @@ func (s *Server) Lookup(id string) (*RegisteredMedia, bool) {
 	return item, ok
 }
 
+// RegisterRemoteProxy registers a validated remote media stream URL under an opaque random ID
+// and returns the local 127.0.0.1 tokenized proxy URL so WKWebView & WebView2 stream with native Range support.
+func (s *Server) RegisterRemoteProxy(remoteURL string) (string, string) {
+	idBytes := make([]byte, 12)
+	_, _ = rand.Read(idBytes)
+	id := hex.EncodeToString(idBytes)
+
+	s.mu.Lock()
+	s.remoteURLs[id] = remoteURL
+	s.mu.Unlock()
+
+	return id, fmt.Sprintf("%s/media/remote/%s?token=%s", s.BaseURL(), id, s.token)
+}
+
+func (s *Server) LookupRemote(id string) (string, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	u, ok := s.remoteURLs[id]
+	return u, ok
+}
+
 func (s *Server) StreamURL(id string) string {
 	return fmt.Sprintf("http://%s/media/%s/stream?token=%s", s.addr, id, s.token)
 }
@@ -243,6 +269,7 @@ func isAllowedOrigin(origin string) bool {
 
 func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	// Expected paths:
+	// /media/remote/{id}
 	// /media/{id}/stream
 	// /media/{id}/peaks.json
 	// /media/{id}/thumbs/manifest.json
@@ -251,6 +278,11 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(trimmed, "/")
 	if len(parts) < 2 {
 		http.NotFound(w, r)
+		return
+	}
+
+	if parts[0] == "remote" && len(parts) == 2 {
+		s.serveRemoteProxy(w, r, parts[1])
 		return
 	}
 
@@ -278,6 +310,57 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 		s.serveThumbImage(w, r, item, parts[2])
 	default:
 		http.NotFound(w, r)
+	}
+}
+
+func (s *Server) serveRemoteProxy(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	targetURL, ok := s.LookupRemote(id)
+	if !ok || targetURL == "" {
+		http.NotFound(w, r)
+		return
+	}
+
+	upReq, err := http.NewRequestWithContext(r.Context(), r.Method, targetURL, nil)
+	if err != nil {
+		http.Error(w, "invalid remote stream", http.StatusBadGateway)
+		return
+	}
+	if rng := r.Header.Get("Range"); rng != "" {
+		upReq.Header.Set("Range", rng)
+	}
+	if ifRange := r.Header.Get("If-Range"); ifRange != "" {
+		upReq.Header.Set("If-Range", ifRange)
+	}
+	upReq.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15")
+
+	resp, err := s.remoteClient.Do(upReq)
+	if err != nil {
+		if r.Context().Err() == nil && s.logger != nil {
+			s.logger.Warn("media-proxy", "upstream remote stream error: %v", err)
+		}
+		http.Error(w, "upstream stream unavailable", http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	for _, hdr := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified"} {
+		if val := resp.Header.Get(hdr); val != "" {
+			w.Header().Set(hdr, val)
+		}
+	}
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "video/mp4")
+	}
+	if w.Header().Get("Accept-Ranges") == "" {
+		w.Header().Set("Accept-Ranges", "bytes")
+	}
+	w.WriteHeader(resp.StatusCode)
+	if r.Method != http.MethodHead {
+		_, _ = io.Copy(w, resp.Body)
 	}
 }
 

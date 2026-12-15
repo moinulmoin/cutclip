@@ -47,8 +47,13 @@ Outside clip
 	}
 
 	ass := FormatCreatorASS(sliced, true)
-	if !strings.Contains(ass, "PlayResX: 1080") || !strings.Contains(ass, "Hello world") {
+	if !strings.Contains(ass, "PlayResX: 1080") || !strings.Contains(ass, "WrapStyle: 0") || !strings.Contains(ass, "Hello world") {
 		t.Fatalf("unexpected ASS output:\n%s", ass)
+	}
+
+	longASS := FormatCreatorASS([]Cue{{Start: 0, End: 3, Text: "I will tell you some wild stuff then. Do you think it flattens out?"}}, true)
+	if !strings.Contains(longASS, `\N`) {
+		t.Fatalf("expected long 9:16 caption to wrap with \\N breaks, got:\n%s", longASS)
 	}
 }
 

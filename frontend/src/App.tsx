@@ -936,6 +936,7 @@ export default function App() {
                     <video
                       ref={videoRef}
                       playsInline
+                      preload="auto"
                       poster={source.thumbnail || undefined}
                       onLoadedMetadata={(e) => {
                         const vw = e.currentTarget.videoWidth;
@@ -951,8 +952,12 @@ export default function App() {
                           previewingSelectionRef.current = false;
                         }
                       }}
-                      onPlay={() => setIsPlaying(true)}
+                      onPlaying={() => setIsPlaying(true)}
                       onPause={() => setIsPlaying(false)}
+                      onEnded={() => {
+                        setIsPlaying(false);
+                        previewingSelectionRef.current = false;
+                      }}
                       onError={() => {
                         setIsPlaying(false);
                         setVideoError("Preview stream unavailable — you can still mark clips & export in full quality.");

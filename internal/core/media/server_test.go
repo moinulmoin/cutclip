@@ -2,7 +2,9 @@ package media
 
 import (
 	"context"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -78,5 +80,34 @@ func TestMediaServerAuthAndRangeSecurity(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusPartialContent {
 		t.Fatalf("expected 206 for Range request, got %d", resp.StatusCode)
+	}
+
+	// 4. Remote stream proxy forwards Range requests cleanly with 206 Partial Content
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data := []byte("0123456789abcdef")
+		w.Header().Set("Content-Type", "video/mp4")
+		w.Header().Set("Accept-Ranges", "bytes")
+		if r.Header.Get("Range") == "bytes=0-3" {
+			w.Header().Set("Content-Range", "bytes 0-3/16")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(data[:4])
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(data)
+	}))
+	defer upstream.Close()
+
+	_, proxyURL := srv.RegisterRemoteProxy(upstream.URL)
+	req, _ = http.NewRequest(http.MethodGet, proxyURL, nil)
+	req.Header.Set("Range", "bytes=0-3")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusPartialContent || string(body) != "0123" {
+		t.Fatalf("expected proxied 206 '0123', got status=%d body=%q", resp.StatusCode, string(body))
 	}
 }

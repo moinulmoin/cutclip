@@ -1,4 +1,4 @@
-name: CutClip v2 Release (macOS)
+name: CutClip v2 Release (macOS + Windows)
 
 on:
   push:
@@ -7,55 +7,62 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version without leading v (e.g. 2.0.0) for draft/dry-run build'
+        description: 'Release version without leading v (e.g. 2.0.1) for draft build'
         required: true
         default: '2.0.0'
 
 permissions:
   contents: write
 
+env:
+  WAILS_VERSION: v3.1.0
+  TASK_VERSION: v3.55.0
+
 jobs:
   prepare:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.ver.outputs.version }}
+      numeric_version: ${{ steps.ver.outputs.numeric_version }}
       tag: ${{ steps.ver.outputs.tag }}
       is_draft: ${{ steps.ver.outputs.is_draft }}
-      should_run: ${{ steps.ver.outputs.should_run }}
+      run_macos: ${{ steps.ver.outputs.run_macos }}
     steps:
       - id: ver
         env:
-          HAS_CERT: ${{ secrets.APPLE_CERTIFICATE_BASE64 != '' }}
+          HAS_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE_BASE64 != '' }}
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
             VERSION="${TAG#v}"
             echo "is_draft=false" >> "$GITHUB_OUTPUT"
-            # Never overwrite a locally signed/notarized tag release with an unsigned CI artifact
-            if [[ "${HAS_CERT}" == "true" ]]; then
-              echo "should_run=true" >> "$GITHUB_OUTPUT"
+            # Avoid overwriting a locally signed/notarized macOS tag release with an unsigned CI DMG
+            if [[ "${HAS_APPLE_CERT}" == "true" ]]; then
+              echo "run_macos=true" >> "$GITHUB_OUTPUT"
             else
-              echo "::notice::APPLE_CERTIFICATE_BASE64 not configured; skipping CI tag release so local signed artifacts are preserved."
-              echo "should_run=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::APPLE_CERTIFICATE_BASE64 not set; skipping unsigned macOS CI upload on tag push (Windows will still build)."
+              echo "run_macos=false" >> "$GITHUB_OUTPUT"
             fi
           else
             VERSION="${{ github.event.inputs.version }}"
             VERSION="${VERSION#v}"
             TAG="v${VERSION}"
             echo "is_draft=true" >> "$GITHUB_OUTPUT"
-            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            echo "run_macos=true" >> "$GITHUB_OUTPUT"
           fi
           if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
             echo "Invalid semver version: $VERSION" >&2
             exit 1
           fi
+          NUMERIC_VERSION="${VERSION%%[-+]*}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "numeric_version=${NUMERIC_VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
   build-macos:
     name: Package macOS Universal (.dmg + .zip)
     needs: prepare
-    if: needs.prepare.outputs.should_run == 'true'
+    if: needs.prepare.outputs.run_macos == 'true'
     runs-on: macos-latest
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -76,11 +83,22 @@ jobs:
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Install Wails v3 & go-task
+      - name: Cache Wails v3 & go-task binaries
+        id: tool-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/cutclip-ci-tools
+          key: ci-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.WAILS_VERSION }}-${{ env.TASK_VERSION }}-go1.26
+
+      - name: Install Wails v3 & go-task (cache miss only)
+        if: steps.tool-cache.outputs.cache-hit != 'true'
         run: |
-          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
-          go install github.com/go-task/task/v3/cmd/task@latest
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/cutclip-ci-tools"
+          GOBIN="$HOME/cutclip-ci-tools" go install "github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}"
+          GOBIN="$HOME/cutclip-ci-tools" go install "github.com/go-task/task/v3/cmd/task@${TASK_VERSION}"
+
+      - name: Add cached tools to PATH
+        run: echo "$HOME/cutclip-ci-tools" >> "$GITHUB_PATH"
 
       - name: Stamp version into macOS Info.plist
         run: |
@@ -90,7 +108,7 @@ jobs:
       - name: Build frontend & Wails bindings
         run: |
           wails3 generate bindings -clean=true -ts -i
-          (cd frontend && npm ci && npm run build)
+          (cd frontend && npm ci --prefer-offline && npm run build)
 
       - name: Build macOS Universal binary (arm64 + amd64) & .app bundle
         run: |
@@ -107,7 +125,7 @@ jobs:
           mv bin/cutclip.app dist-stage/CutClip.app
           test -d dist-stage/CutClip.app
 
-      - name: Code sign, notarize & staple macOS bundle (when Apple secrets are configured)
+      - name: Code sign, notarize & staple macOS bundle
         env:
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -136,11 +154,21 @@ jobs:
 
             codesign --force --deep --options runtime --timestamp --sign "${APPLE_SIGNING_IDENTITY}" "${APP_PATH}"
             codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
+
+            if [ -n "${APPLE_ID}" ] && [ -n "${APPLE_PASSWORD}" ] && [ -n "${APPLE_TEAM_ID}" ]; then
+              ditto -c -k --keepParent "${APP_PATH}" "${ZIP_OUT}"
+              xcrun notarytool submit "${ZIP_OUT}" --apple-id "${APPLE_ID}" --password "${APPLE_PASSWORD}" --team-id "${APPLE_TEAM_ID}" --wait
+              xcrun stapler staple "${APP_PATH}"
+              spctl --assess --type execute --verbose "${APP_PATH}"
+              rm -f "${ZIP_OUT}"
+              ditto -c -k --keepParent "${APP_PATH}" "${ZIP_OUT}"
+            else
+              ditto -c -k --keepParent "${APP_PATH}" "${ZIP_OUT}"
+            fi
           else
-            echo "::warning::APPLE_CERTIFICATE_BASE64 or APPLE_SIGNING_IDENTITY not set — creating unsigned macOS build."
+            ditto -c -k --keepParent "${APP_PATH}" "${ZIP_OUT}"
           fi
 
-          # Package DMG via hdiutil
           STAGE="${RUNNER_TEMP}/dmg-stage"
           rm -rf "${STAGE}" && mkdir -p "${STAGE}"
           cp -R "${APP_PATH}" "${STAGE}/CutClip.app"
@@ -150,30 +178,10 @@ jobs:
           if [ -n "${APPLE_CERTIFICATE_BASE64}" ] && [ -n "${APPLE_SIGNING_IDENTITY}" ]; then
             codesign --force --timestamp --sign "${APPLE_SIGNING_IDENTITY}" "${DMG_OUT}"
             if [ -n "${APPLE_ID}" ] && [ -n "${APPLE_PASSWORD}" ] && [ -n "${APPLE_TEAM_ID}" ]; then
-              xcrun notarytool submit "${DMG_OUT}" \
-                --apple-id "${APPLE_ID}" \
-                --password "${APPLE_PASSWORD}" \
-                --team-id "${APPLE_TEAM_ID}" \
-                --wait
+              xcrun notarytool submit "${DMG_OUT}" --apple-id "${APPLE_ID}" --password "${APPLE_PASSWORD}" --team-id "${APPLE_TEAM_ID}" --wait
               xcrun stapler staple "${DMG_OUT}"
               xcrun stapler validate "${DMG_OUT}"
-
-              ditto -c -k --keepParent "${APP_PATH}" "${ZIP_OUT}"
-              xcrun notarytool submit "${ZIP_OUT}" \
-                --apple-id "${APPLE_ID}" \
-                --password "${APPLE_PASSWORD}" \
-                --team-id "${APPLE_TEAM_ID}" \
-                --wait
-              xcrun stapler staple "${APP_PATH}"
-              spctl --assess --type execute --verbose "${APP_PATH}"
-              rm -f "${ZIP_OUT}"
-              ditto -c -k --keepParent "${APP_PATH}" "${ZIP_OUT}"
-            else
-              echo "::warning::Apple notarization credentials not set — skipping notarytool."
-              ditto -c -k --keepParent "${APP_PATH}" "${ZIP_OUT}"
             fi
-          else
-            ditto -c -k --keepParent "${APP_PATH}" "${ZIP_OUT}"
           fi
 
       - name: Upload macOS release artifacts
@@ -182,23 +190,167 @@ jobs:
           name: cutclip-macos
           path: dist/*
 
+  build-windows:
+    name: Package Windows amd64 (NSIS installer + portable .zip)
+    needs: prepare
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      NUMERIC_VERSION: ${{ needs.prepare.outputs.numeric_version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Cache Wails v3 & go-task binaries
+        id: tool-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/cutclip-ci-tools
+          key: ci-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.WAILS_VERSION }}-${{ env.TASK_VERSION }}-go1.26
+
+      - name: Install Wails v3 & go-task (cache miss only)
+        if: steps.tool-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          mkdir -p "$HOME/cutclip-ci-tools"
+          GOBIN="$HOME/cutclip-ci-tools" go install "github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}"
+          GOBIN="$HOME/cutclip-ci-tools" go install "github.com/go-task/task/v3/cmd/task@${TASK_VERSION}"
+
+      - name: Setup PATH & NSIS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $toolsDir = Join-Path $HOME "cutclip-ci-tools"
+          $toolsDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            choco install nsis -y
+          }
+          "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Stamp version into Windows metadata
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $v = $env:VERSION
+          $num = $env:NUMERIC_VERSION
+          $info = Get-Content build/windows/info.json -Raw | ConvertFrom-Json
+          $info.fixed.file_version = $num
+          $info.fixed.product_version = $num
+          $info.info."0409".FileVersion = $v
+          $info.info."0409".ProductVersion = $v
+          $info | ConvertTo-Json -Depth 6 | Set-Content build/windows/info.json -Encoding utf8
+
+          $nsh = Get-Content build/windows/nsis/wails_tools.nsh -Raw
+          $nsh = $nsh -replace '!define INFO_PRODUCTVERSION "[^"]+"', "!define INFO_PRODUCTVERSION `"$num`""
+          Set-Content build/windows/nsis/wails_tools.nsh $nsh -Encoding utf8
+
+      - name: Build frontend, syso & Windows amd64 executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          wails3 generate bindings -clean=true -ts -i
+          Push-Location frontend
+          npm ci --prefer-offline
+          npm run build
+          Pop-Location
+          New-Item -ItemType Directory -Force -Path bin, dist | Out-Null
+          Push-Location build
+          wails3 generate syso -arch amd64 -icon windows/icon.ico -manifest windows/wails.exe.manifest -info windows/info.json -out ../wails_windows_amd64.syso
+          Pop-Location
+          $env:GOOS = "windows"
+          $env:GOARCH = "amd64"
+          $env:CGO_ENABLED = "0"
+          go build -tags production -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui -X main.AppVersion=$($env:VERSION)" -o bin/cutclip.exe .
+          Remove-Item -Force wails_windows_amd64.syso -ErrorAction SilentlyContinue
+
+      - name: Build NSIS installer & portable zip
+        shell: pwsh
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $v = $env:VERSION
+          $root = (Get-Location).Path
+          $exe = Join-Path $root "bin\cutclip.exe"
+
+          $signtool = $null
+          if ($env:WINDOWS_CERT_BASE64 -and $env:WINDOWS_CERT_PASSWORD) {
+            $signtool = (Get-Command signtool.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
+            if (-not $signtool) {
+              $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+                Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName -First 1
+            }
+            if (-not $signtool) {
+              throw "signtool.exe not found on runner while WINDOWS_CERT_BASE64 is configured"
+            }
+            $pfx = Join-Path $env:RUNNER_TEMP "cutclip-win.pfx"
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_BASE64))
+            & $signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f $pfx /p $env:WINDOWS_CERT_PASSWORD $exe
+            if ($LASTEXITCODE -ne 0) { throw "signtool failed for cutclip.exe (exit $LASTEXITCODE)" }
+          }
+
+          wails3 generate webview2bootstrapper -dir "$root\build\windows\nsis"
+          Push-Location build/windows/nsis
+          makensis -DWAILS_INSTALL_SCOPE=user -DREQUEST_EXECUTION_LEVEL=user "-DARG_WAILS_AMD64_BINARY=$exe" project.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed (exit $LASTEXITCODE)" }
+          Pop-Location
+
+          $rawInstaller = Join-Path $root "bin\cutclip-amd64-installer.exe"
+          $finalInstaller = Join-Path $root "dist\CutClip-$v-windows-amd64-setup.exe"
+          Copy-Item $rawInstaller $finalInstaller
+
+          if ($signtool) {
+            $pfx = Join-Path $env:RUNNER_TEMP "cutclip-win.pfx"
+            & $signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f $pfx /p $env:WINDOWS_CERT_PASSWORD $finalInstaller
+            if ($LASTEXITCODE -ne 0) { throw "signtool failed for installer (exit $LASTEXITCODE)" }
+          }
+
+          Compress-Archive -Path $exe -DestinationPath (Join-Path $root "dist\CutClip-$v-windows-amd64-portable.zip") -Force
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cutclip-windows
+          path: dist/*
+
   publish-release:
     name: Publish GitHub Release
-    needs: [prepare, build-macos]
-    if: needs.prepare.outputs.should_run == 'true'
+    needs: [prepare, build-macos, build-windows]
+    if: always() && needs.prepare.result == 'success' && needs.build-windows.result == 'success' && (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
-      - name: Download macOS artifacts
+      - name: Download release artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-artifacts
           merge-multiple: true
 
-      - name: Generate SHA256SUMS.txt
+      - name: Generate platform checksums
         working-directory: release-artifacts
         run: |
-          sha256sum * > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          if ls *macos* >/dev/null 2>&1; then
+            sha256sum * > SHA256SUMS.txt
+          else
+            sha256sum * > SHA256SUMS-windows.txt
+          fi
+          cat SHA256SUMS*.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

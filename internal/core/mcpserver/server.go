@@ -16,6 +16,7 @@ import (
 	"github.com/moinulmoin/cutclip/internal/core/logging"
 	"github.com/moinulmoin/cutclip/internal/core/media"
 	"github.com/moinulmoin/cutclip/internal/core/paths"
+	"github.com/moinulmoin/cutclip/internal/core/proxycfg"
 	"github.com/moinulmoin/cutclip/internal/core/queue"
 	"github.com/moinulmoin/cutclip/internal/core/ytdlp"
 )
@@ -48,7 +49,9 @@ func RunStdio(ctx context.Context, appVersion, polarOrgID string) error {
 
 	eng := engine.NewManager(dirs.BinDir, logger)
 	cooldown := ytdlp.NewCooldownTracker(dirs.DataDir, nil)
+	proxyMgr := proxycfg.NewManager(dirs.DataDir)
 	ytdlpSvc := ytdlp.NewService(eng, cooldown, dirs.CacheDir, logger)
+	ytdlpSvc.SetProxyProvider(proxyMgr.ActiveURL)
 	licenseMgr := license.NewManager(dirs.DataDir, polarOrgID, "", logger)
 
 	srv := newServer(dirs, appVersion, eng, cooldown, ytdlpSvc, licenseMgr, logger)

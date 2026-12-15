@@ -59,9 +59,35 @@ type Server struct {
 	listener net.Listener
 	httpSrv  *http.Server
 
-	registry     map[string]*RegisteredMedia
-	remoteURLs   map[string]string
-	remoteClient *http.Client
+	registry      map[string]*RegisteredMedia
+	remoteURLs    map[string]string
+	remoteClient  *http.Client
+	proxyProvider func() string
+}
+
+// SetProxyProvider configures an optional app-scoped proxy callback for remote preview proxying.
+func (s *Server) SetProxyProvider(fn func() string) {
+	s.mu.Lock()
+	s.proxyProvider = fn
+	s.mu.Unlock()
+}
+
+func (s *Server) httpClientForRemote() *http.Client {
+	s.mu.RLock()
+	fn := s.proxyProvider
+	s.mu.RUnlock()
+	if fn != nil {
+		if raw := strings.TrimSpace(fn()); raw != "" {
+			if u, err := url.Parse(raw); err == nil {
+				return &http.Client{
+					Transport: &http.Transport{
+						Proxy: http.ProxyURL(u),
+					},
+				}
+			}
+		}
+	}
+	return s.remoteClient
 }
 
 func NewServer(engines *engine.Manager, cacheDir string, logger *logging.Logger) (*Server, error) {
@@ -337,7 +363,7 @@ func (s *Server) serveRemoteProxy(w http.ResponseWriter, r *http.Request, id str
 	}
 	upReq.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15")
 
-	resp, err := s.remoteClient.Do(upReq)
+	resp, err := s.httpClientForRemote().Do(upReq)
 	if err != nil {
 		if r.Context().Err() == nil && s.logger != nil {
 			s.logger.Warn("media-proxy", "upstream remote stream error: %v", err)

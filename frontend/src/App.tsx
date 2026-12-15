@@ -18,6 +18,7 @@ import {
   Plus,
   RefreshCw,
   Scissors,
+  Shield,
   SkipBack,
   SkipForward,
   Sparkles,
@@ -35,6 +36,7 @@ import type { Cue } from "../bindings/github.com/moinulmoin/cutclip/internal/cor
 import type { Progress as EngineProgress } from "../bindings/github.com/moinulmoin/cutclip/internal/core/engine/models.js";
 import type { Candidate as HighlightCandidate } from "../bindings/github.com/moinulmoin/cutclip/internal/core/highlights/models.js";
 import type { Status as LicenseStatus } from "../bindings/github.com/moinulmoin/cutclip/internal/core/license/models.js";
+import type { Config as ProxyConfig } from "../bindings/github.com/moinulmoin/cutclip/internal/core/proxycfg/models.js";
 import type { ExportJob } from "../bindings/github.com/moinulmoin/cutclip/internal/core/queue/models.js";
 import type { Info as UpdateInfo } from "../bindings/github.com/moinulmoin/cutclip/internal/core/updater/models.js";
 import type { CooldownState } from "../bindings/github.com/moinulmoin/cutclip/internal/core/ytdlp/models.js";
@@ -44,6 +46,7 @@ import { Timeline, type StagedClipRange } from "./components/Timeline";
 import { LicenseModal } from "./components/LicenseModal";
 import { FeedbackModal } from "./components/FeedbackModal";
 import { MCPModal } from "./components/MCPModal";
+import { NetworkModal } from "./components/NetworkModal";
 import { clamp, formatDurationCompact, formatTimecode } from "./lib/time";
 
 export default function App() {
@@ -105,6 +108,8 @@ export default function App() {
   // Modals
   const [showLicense, setShowLicense] = useState(false);
   const [showMCP, setShowMCP] = useState(false);
+  const [showNetwork, setShowNetwork] = useState(false);
+  const [proxyConfig, setProxyConfig] = useState<ProxyConfig>({ enabled: false, proxyUrl: "" });
   const [showAdvancedExport, setShowAdvancedExport] = useState(false);
   const [feedbackModal, setFeedbackModal] = useState<{
     open: boolean;
@@ -196,6 +201,7 @@ export default function App() {
       if (!liveFlags.current.cooldown) setCooldown(st.cooldown);
       if (!liveFlags.current.license) setLicenseStatus(st.license);
       if (st.update?.available) setUpdateInfo((prev) => prev ?? st.update ?? null);
+      if (st.proxy) setProxyConfig(st.proxy);
     });
 
     return () => {
@@ -766,6 +772,26 @@ export default function App() {
           >
             <Crown className="h-3.5 w-3.5" />
             {effectiveLicense.isPro ? "Pro" : "Upgrade"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowNetwork(true)}
+            title={
+              proxyConfig.enabled
+                ? `App-Scoped Proxy Active (${proxyConfig.displayUrl || "configured"})`
+                : "App-Scoped Proxy Shield (route only CutClip traffic)"
+            }
+            className={`relative rounded-lg border p-1.5 transition ${
+              proxyConfig.enabled
+                ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                : "border-white/10 bg-white/5 text-zinc-400 hover:bg-white/10 hover:text-white"
+            }`}
+          >
+            <Shield className="h-4 w-4" />
+            {proxyConfig.enabled && (
+              <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-[#0E111A]" />
+            )}
           </button>
 
           <button
@@ -1831,6 +1857,17 @@ export default function App() {
           isPro={effectiveLicense.isPro}
           onClose={() => setShowMCP(false)}
           onOpenLicense={() => setShowLicense(true)}
+        />
+      )}
+
+      {showNetwork && (
+        <NetworkModal
+          config={proxyConfig}
+          onClose={() => setShowNetwork(false)}
+          onSaved={(saved) => {
+            setProxyConfig(saved);
+            showToast(saved.enabled ? "App-Scoped Proxy Shield enabled!" : "Switched to direct connection");
+          }}
         />
       )}
 

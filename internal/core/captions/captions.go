@@ -202,6 +202,19 @@ func FetchRemoteTranscript(
 	rawURL string,
 	lang string,
 ) (*Transcript, error) {
+	return FetchRemoteTranscriptWithProxy(ctx, engines, cooldown, cacheDir, rawURL, lang, "")
+}
+
+// FetchRemoteTranscriptWithProxy downloads YouTube/web subtitles optionally routed through an app-scoped proxy.
+func FetchRemoteTranscriptWithProxy(
+	ctx context.Context,
+	engines *engine.Manager,
+	cooldown *ytdlp.CooldownTracker,
+	cacheDir string,
+	rawURL string,
+	lang string,
+	proxyURL string,
+) (*Transcript, error) {
 	if err := ytdlp.ValidateURL(rawURL); err != nil {
 		return nil, err
 	}
@@ -236,6 +249,9 @@ func FetchRemoteTranscript(
 	}
 	if denoPath := engines.Path(engine.ToolDeno); denoPath != "" {
 		args = append(args, "--js-runtimes", "deno:"+denoPath)
+	}
+	if strings.TrimSpace(proxyURL) != "" {
+		args = append(args, "--proxy", strings.TrimSpace(proxyURL))
 	}
 	args = append(args, rawURL)
 

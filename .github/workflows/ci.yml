@@ -3,17 +3,31 @@ name: CutClip v2 CI
 on:
   push:
     branches: [v2, main]
+    paths-ignore:
+      - 'web/**'
+      - '**.md'
   pull_request:
     branches: [v2, main]
+    paths-ignore:
+      - 'web/**'
+      - '**.md'
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-desktop-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  WAILS_VERSION: v3.1.0
+  TASK_VERSION: v3.55.0
+
 jobs:
-  test-and-build-macos:
-    name: Build & Test (macOS)
-    runs-on: macos-latest
+  test-and-build:
+    name: Desktop CI (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
 
     steps:
       - name: Checkout
@@ -32,30 +46,60 @@ jobs:
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Install Wails v3 & go-task
+      - name: Cache Wails v3 & go-task binaries
+        id: tool-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/cutclip-ci-tools
+          key: ci-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.WAILS_VERSION }}-${{ env.TASK_VERSION }}-go1.26
+
+      - name: Install Wails v3 & go-task (cache miss only)
+        if: steps.tool-cache.outputs.cache-hit != 'true'
+        shell: bash
         run: |
-          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
-          go install github.com/go-task/task/v3/cmd/task@latest
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/cutclip-ci-tools"
+          GOBIN="$HOME/cutclip-ci-tools" go install "github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}"
+          GOBIN="$HOME/cutclip-ci-tools" go install "github.com/go-task/task/v3/cmd/task@${TASK_VERSION}"
+
+      - name: Add cached tools to PATH
+        shell: bash
+        run: echo "$HOME/cutclip-ci-tools" >> "$GITHUB_PATH"
 
       - name: Run Go unit & race tests
+        shell: bash
         run: go test -race -count=1 ./internal/...
 
       - name: Frontend typecheck & production build
+        shell: bash
         working-directory: frontend
         run: |
-          npm ci
+          npm ci --prefer-offline
           npm run build
 
       - name: Build macOS binary
+        if: runner.os == 'macOS'
         run: wails3 build
 
-      - name: Verify embedded MCP stdio server handshake
+      - name: Build Windows amd64 binary
+        if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          python3 - <<'PY'
-          import json, subprocess
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          wails3 task windows:build ARCH=amd64
+
+      - name: Verify embedded MCP stdio server handshake
+        shell: bash
+        run: |
+          BIN="./bin/cutclip"
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            BIN="./bin/cutclip.exe"
+          fi
+          python3 - "$BIN" <<'PY'
+          import json, subprocess, sys
+          bin_path = sys.argv[1]
           proc = subprocess.Popen(
-              ["./bin/cutclip", "--mcp"],
+              [bin_path, "--mcp"],
               stdin=subprocess.PIPE,
               stdout=subprocess.PIPE,
               stderr=subprocess.PIPE,

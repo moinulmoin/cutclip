@@ -9,9 +9,15 @@ bin/
 appcast.xml
 scripts/
 
-# Frontend dependencies & build outputs
+# Frontend & Web monorepo build outputs
 frontend/node_modules/
 frontend/dist/
+web/node_modules/
+web/.next/
+web/src/generated/
+web/tsconfig.tsbuildinfo
+web/.env
+web/.env.*
 
 # Environment & local settings
 .env

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/rand"
 	"net/url"
 	"os"
@@ -55,8 +56,27 @@ type Service struct {
 	cooldown    *CooldownTracker
 	cacheDir    string
 	logger      *logging.Logger
-	resolveMu   sync.Mutex // Serialize metadata resolutions to avoid burst-triggering anti-bot
-	lastRequest time.Time
+	resolveMu     sync.Mutex // Serialize metadata resolutions to avoid burst-triggering anti-bot
+	lastRequest   time.Time
+	proxyMu       sync.RWMutex
+	proxyProvider func() string
+}
+
+// SetProxyProvider configures an optional callback returning an active app-scoped proxy URL.
+func (s *Service) SetProxyProvider(fn func() string) {
+	s.proxyMu.Lock()
+	s.proxyProvider = fn
+	s.proxyMu.Unlock()
+}
+
+func (s *Service) activeProxyURL() string {
+	s.proxyMu.RLock()
+	fn := s.proxyProvider
+	s.proxyMu.RUnlock()
+	if fn == nil {
+		return ""
+	}
+	return strings.TrimSpace(fn())
 }
 
 func NewService(engines *engine.Manager, cooldown *CooldownTracker, cacheDir string, logger *logging.Logger) *Service {
@@ -114,6 +134,9 @@ func (s *Service) Inspect(ctx context.Context, rawURL string) (*RemoteMediaInfo,
 	}
 	if denoPath := s.engines.Path(engine.ToolDeno); denoPath != "" {
 		args = append(args, "--js-runtimes", "deno:"+denoPath)
+	}
+	if proxyURL := s.activeProxyURL(); proxyURL != "" {
+		args = append(args, "--proxy", proxyURL)
 	}
 	args = append(args, rawURL)
 
@@ -210,6 +233,9 @@ func (s *Service) DownloadSource(ctx context.Context, rawURL, videoID, maxHeight
 	if denoPath := s.engines.Path(engine.ToolDeno); denoPath != "" {
 		args = append(args, "--js-runtimes", "deno:"+denoPath)
 	}
+	if proxyURL := s.activeProxyURL(); proxyURL != "" {
+		args = append(args, "--proxy", proxyURL)
+	}
 	args = append(args, rawURL)
 
 	cmd := exec.Command(ytDlpBin, args...)
@@ -265,6 +291,136 @@ func (s *Service) DownloadSource(ctx context.Context, rawURL, videoID, maxHeight
 		return "", fmt.Errorf("failed to move downloaded media into cache: %w", err)
 	}
 	return targetMP4, nil
+}
+
+// HasCachedSource reports whether a full cached download already exists for rawURL at maxHeight.
+func (s *Service) HasCachedSource(rawURL, maxHeight string) (string, bool) {
+	if maxHeight == "" {
+		maxHeight = "1080"
+	}
+	cacheKey := fmt.Sprintf("%s_%sp", hashURL(rawURL)[:16], maxHeight)
+	targetMP4 := filepath.Join(s.cacheDir, "videos", cacheKey+".mp4")
+	if st, err := os.Stat(targetMP4); err == nil && st.Size() > 1024 {
+		return targetMP4, true
+	}
+	return "", false
+}
+
+// DownloadSection downloads ONLY the padded [startSec-2s, endSec+2s] segment using yt-dlp --download-sections,
+// cutting bandwidth & download time by 10x–100x on long podcasts while reducing IP rate-limit pressure.
+// Caller is responsible for removing the returned temporary file after exporting.
+func (s *Service) DownloadSection(
+	ctx context.Context,
+	rawURL, maxHeight string,
+	startSec, endSec float64,
+	onProgress func(float64),
+) (string, float64, error) {
+	if st := s.cooldown.Status(); st.Active {
+		return "", 0, fmt.Errorf("remote downloads paused for cooldown (%ds remaining)", st.RemainingSeconds)
+	}
+	ytDlpBin := s.engines.Path(engine.ToolYtDlp)
+	ffmpegBin := s.engines.Path(engine.ToolFFmpeg)
+	if ytDlpBin == "" || ffmpegBin == "" {
+		return "", 0, fmt.Errorf("media engines are not ready; please run setup")
+	}
+	if maxHeight == "" {
+		maxHeight = "1080"
+	}
+
+	padStart := math.Max(0, startSec-2.0)
+	padEnd := endSec + 2.0
+
+	sectionsDir := filepath.Join(s.cacheDir, "sections")
+	_ = os.MkdirAll(sectionsDir, 0o755)
+	stageDir, err := os.MkdirTemp(sectionsDir, ".sec-*")
+	if err != nil {
+		return "", 0, err
+	}
+	defer os.RemoveAll(stageDir)
+
+	formatExpr := fmt.Sprintf(
+		"bestvideo[height<=%s][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=%s]+bestaudio/best[height<=%s]/best",
+		maxHeight, maxHeight, maxHeight,
+	)
+	outputTemplate := filepath.Join(stageDir, "section.%(ext)s")
+	args := []string{
+		"--format", formatExpr,
+		"--merge-output-format", "mp4",
+		"--ffmpeg-location", filepath.Dir(ffmpegBin),
+		"--download-sections", fmt.Sprintf("*%.2f-%.2f", padStart, padEnd),
+		"--force-keyframes-at-cuts",
+		"--output", outputTemplate,
+		"--print", "after_move:CUTCLIP_FINAL_FILE:%(filepath)s",
+		"--no-playlist",
+		"--ignore-config",
+		"--newline",
+		"--progress",
+		"--retries", "2",
+		"--fragment-retries", "2",
+	}
+	if denoPath := s.engines.Path(engine.ToolDeno); denoPath != "" {
+		args = append(args, "--js-runtimes", "deno:"+denoPath)
+	}
+	if proxyURL := s.activeProxyURL(); proxyURL != "" {
+		args = append(args, "--proxy", proxyURL)
+	}
+	args = append(args, rawURL)
+
+	cmd := exec.Command(ytDlpBin, args...)
+	cmd.Env = s.engines.Environment()
+
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+
+	var reportedPath string
+	runErr := proc.RunStreaming(ctx, cmd, func(line string) {
+		if strings.HasPrefix(line, "CUTCLIP_FINAL_FILE:") {
+			reportedPath = strings.TrimSpace(strings.TrimPrefix(line, "CUTCLIP_FINAL_FILE:"))
+			return
+		}
+		if pct, ok := parsePercent(line); ok && onProgress != nil {
+			onProgress(pct)
+		}
+	})
+	if runErr != nil {
+		if ctx.Err() != nil {
+			return "", 0, ctx.Err()
+		}
+		classified := ClassifyStderr(stderr.String())
+		if classified.TriggersCooldown {
+			s.cooldown.Trip(classified.Kind, classified.Summary, classified.RetryAfter)
+		}
+		return "", 0, fmt.Errorf("%s", classified.Summary)
+	}
+
+	s.cooldown.RecordSuccess()
+
+	finalStaged := reportedPath
+	if finalStaged == "" {
+		entries, _ := os.ReadDir(stageDir)
+		for _, e := range entries {
+			if e.IsDir() || strings.HasSuffix(e.Name(), ".part") || strings.HasSuffix(e.Name(), ".ytdl") {
+				continue
+			}
+			finalStaged = filepath.Join(stageDir, e.Name())
+			break
+		}
+	}
+	if finalStaged == "" {
+		return "", 0, fmt.Errorf("section download did not produce a media file")
+	}
+
+	outFile, err := os.CreateTemp(sectionsDir, "clip-section-*.mp4")
+	if err != nil {
+		return "", 0, err
+	}
+	outPath := outFile.Name()
+	_ = outFile.Close()
+	if err := os.Rename(finalStaged, outPath); err != nil {
+		_ = os.Remove(outPath)
+		return "", 0, err
+	}
+	return outPath, padStart, nil
 }
 
 func (s *Service) paceLocked(minGap time.Duration) {

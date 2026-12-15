@@ -20,6 +20,7 @@ import (
 	"github.com/moinulmoin/cutclip/internal/core/logging"
 	"github.com/moinulmoin/cutclip/internal/core/media"
 	"github.com/moinulmoin/cutclip/internal/core/paths"
+	"github.com/moinulmoin/cutclip/internal/core/proxycfg"
 	"github.com/moinulmoin/cutclip/internal/core/queue"
 	"github.com/moinulmoin/cutclip/internal/core/updater"
 	"github.com/moinulmoin/cutclip/internal/core/ytdlp"
@@ -42,6 +43,7 @@ type BootstrapState struct {
 	Cooldown   ytdlp.CooldownState `json:"cooldown"`
 	Jobs       []queue.ExportJob   `json:"jobs"`
 	Update     *updater.Info       `json:"update,omitempty"`
+	Proxy      proxycfg.Config     `json:"proxy"`
 }
 
 type LoadedSource struct {
@@ -110,6 +112,7 @@ type CutClipService struct {
 	queueMgr   *queue.Manager
 	licenseMgr *license.Manager
 	feedbackCl *feedback.Client
+	proxyMgr   *proxycfg.Manager
 
 	installMu  sync.Mutex
 	installing bool
@@ -149,7 +152,10 @@ func NewCutClipService() (*CutClipService, error) {
 		}
 	})
 
+	svc.proxyMgr = proxycfg.NewManager(dirs.DataDir)
+	mediaSrv.SetProxyProvider(svc.proxyMgr.ActiveURL)
 	svc.ytdlpSvc = ytdlp.NewService(eng, svc.cooldown, dirs.CacheDir, logger)
+	svc.ytdlpSvc.SetProxyProvider(svc.proxyMgr.ActiveURL)
 	exporter := queue.NewExporter(eng, logger)
 	svc.queueMgr = queue.NewManager(dirs.DataDir, exporter, svc.ytdlpSvc, svc.cooldown, logger, func(jobs []queue.ExportJob) {
 		if svc.app != nil {
@@ -306,6 +312,7 @@ func (s *CutClipService) GetBootstrapState() BootstrapState {
 		Cooldown:   s.cooldown.Status(),
 		Jobs:       s.queueMgr.List(),
 		Update:     upd,
+		Proxy:      s.proxyMgr.Get(),
 	}
 }
 
@@ -455,7 +462,7 @@ func (s *CutClipService) FetchRemoteCaptions(rawURL, lang string) (*captions.Tra
 	if !s.licenseMgr.IsPro() {
 		return nil, fmt.Errorf("PRO_REQUIRED: Auto-Captions & SRT export require CutClip Pro.")
 	}
-	return captions.FetchRemoteTranscript(context.Background(), s.engines, s.cooldown, s.dirs.CacheDir, rawURL, lang)
+	return captions.FetchRemoteTranscriptWithProxy(context.Background(), s.engines, s.cooldown, s.dirs.CacheDir, rawURL, lang, s.proxyMgr.ActiveURL())
 }
 
 func (s *CutClipService) PickSubtitleFile() ([]captions.Cue, error) {
@@ -656,4 +663,24 @@ func (s *CutClipService) OpenUpdateURL(rawURL string) error {
 		return s.app.Browser.OpenURL(rawURL)
 	}
 	return nil
+}
+
+func (s *CutClipService) GetProxyConfig() proxycfg.Config {
+	return s.proxyMgr.Get()
+}
+
+func (s *CutClipService) SaveProxyConfig(cfg proxycfg.Config) (proxycfg.Config, error) {
+	saved, err := s.proxyMgr.Save(cfg)
+	if err == nil && s.logger != nil {
+		if saved.Enabled {
+			s.logger.Info("network", "app-scoped proxy enabled (%s)", saved.DisplayURL)
+		} else {
+			s.logger.Info("network", "app-scoped proxy disabled (direct connection)")
+		}
+	}
+	return saved, err
+}
+
+func (s *CutClipService) TestProxyConnection(proxyURL string) proxycfg.TestResult {
+	return proxycfg.Test(context.Background(), proxyURL, "")
 }

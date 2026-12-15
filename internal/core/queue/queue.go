@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/moinulmoin/cutclip/internal/core/captions"
 	"github.com/moinulmoin/cutclip/internal/core/logging"
 	"github.com/moinulmoin/cutclip/internal/core/ytdlp"
 )
@@ -270,15 +271,68 @@ func (m *Manager) runJob(job ExportJob, ctx context.Context, cancel context.Canc
 	}()
 
 	localSource := job.SourcePath
+	clipForExport := job.Clip
+	var cleanupTempSource string
+	defer func() {
+		if cleanupTempSource != "" {
+			_ = os.Remove(cleanupTempSource)
+		}
+	}()
+
 	if job.SourceType == "remote" {
-		downloaded, err := m.ytdlpSvc.DownloadSource(ctx, job.SourcePath, job.VideoID, job.Clip.Quality, func(pct float64) {
+		onDownloadProgress := func(pct float64) {
 			m.updateJob(job.ID, func(j *ExportJob) {
 				j.Progress = pct * 0.6 // Download accounts for 0..60%
 			})
-		})
-		if err != nil {
-			m.handleJobFailure(job.ID, ctx, err)
-			return
+		}
+
+		// Smart section-only download: for a single short remote clip (<=180s) when no full cache exists
+		// and no sibling batch jobs share the same URL, pull only the padded clip section (~10x-100x faster & less IP traffic).
+		useSection := false
+		if _, cached := m.ytdlpSvc.HasCachedSource(job.SourcePath, job.Clip.Quality); !cached {
+			clipDur := job.Clip.EndTime - job.Clip.StartTime
+			if clipDur > 0 && clipDur <= 180 && !m.hasSiblingQueuedRemoteJob(job.ID, job.SourcePath) {
+				useSection = true
+			}
+		}
+
+		var downloaded string
+		var err error
+		if useSection {
+			secPath, padStart, secErr := m.ytdlpSvc.DownloadSection(ctx, job.SourcePath, job.Clip.Quality, job.Clip.StartTime, job.Clip.EndTime, onDownloadProgress)
+			if secErr == nil {
+				downloaded = secPath
+				cleanupTempSource = secPath
+				clipForExport.StartTime = job.Clip.StartTime - padStart
+				if clipForExport.StartTime < 0 {
+					clipForExport.StartTime = 0
+				}
+				clipForExport.EndTime = job.Clip.EndTime - padStart
+				if len(job.Clip.CaptionCues) > 0 && padStart > 0 {
+					shifted := make([]captions.Cue, len(job.Clip.CaptionCues))
+					for i, c := range job.Clip.CaptionCues {
+						shifted[i] = captions.Cue{
+							Start: c.Start - padStart,
+							End:   c.End - padStart,
+							Text:  c.Text,
+						}
+					}
+					clipForExport.CaptionCues = shifted
+				}
+			} else if ctx.Err() != nil {
+				m.handleJobFailure(job.ID, ctx, ctx.Err())
+				return
+			} else if m.logger != nil {
+				m.logger.Warn("queue", "section download failed (%v), falling back to full cached download", secErr)
+			}
+		}
+
+		if downloaded == "" {
+			downloaded, err = m.ytdlpSvc.DownloadSource(ctx, job.SourcePath, job.VideoID, job.Clip.Quality, onDownloadProgress)
+			if err != nil {
+				m.handleJobFailure(job.ID, ctx, err)
+				return
+			}
 		}
 		localSource = downloaded
 
@@ -288,7 +342,7 @@ func (m *Manager) runJob(job ExportJob, ctx context.Context, cancel context.Canc
 		})
 	}
 
-	res, err := m.exporter.ExportClipWithResult(ctx, localSource, job.Title, job.Clip, job.OutputDir, func(pct float64) {
+	res, err := m.exporter.ExportClipWithResult(ctx, localSource, job.Title, clipForExport, job.OutputDir, func(pct float64) {
 		m.updateJob(job.ID, func(j *ExportJob) {
 			if j.SourceType == "remote" {
 				j.Progress = 60 + pct*0.4
@@ -309,6 +363,18 @@ func (m *Manager) runJob(job ExportJob, ctx context.Context, cancel context.Canc
 		j.SRTPath = res.SRTPath
 		j.Error = ""
 	})
+}
+
+func (m *Manager) hasSiblingQueuedRemoteJob(excludeID, sourcePath string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, j := range m.jobs {
+		if j.ID != excludeID && j.SourceType == "remote" && j.SourcePath == sourcePath &&
+			(j.Status == StatusQueued || j.Status == StatusPaused) {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Manager) handleJobFailure(jobID string, ctx context.Context, err error) {

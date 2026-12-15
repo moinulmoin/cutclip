@@ -27,6 +27,9 @@ import * as highlights$0 from "./internal/core/highlights/models.js";
 import * as license$0 from "./internal/core/license/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as proxycfg$0 from "./internal/core/proxycfg/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as queue$0 from "./internal/core/queue/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -87,6 +90,10 @@ export function GetMCPSetupInfo(): $CancellablePromise<$models.MCPSetupInfo> {
     return $Call.ByID(2936872600);
 }
 
+export function GetProxyConfig(): $CancellablePromise<proxycfg$0.Config> {
+    return $Call.ByID(536352521);
+}
+
 export function InstallEngines(): $CancellablePromise<engine$0.Status> {
     return $Call.ByID(233325881);
 }
@@ -135,6 +142,14 @@ export function RevealInFolder(filePath: string): $CancellablePromise<void> {
     return $Call.ByID(567754769, filePath);
 }
 
+export function SaveProxyConfig(cfg: proxycfg$0.Config): $CancellablePromise<proxycfg$0.Config> {
+    return $Call.ByID(658168588, cfg);
+}
+
 export function SubmitFeedback(req: feedback$0.Request): $CancellablePromise<void> {
     return $Call.ByID(3876035152, req);
+}
+
+export function TestProxyConnection(proxyURL: string): $CancellablePromise<proxycfg$0.TestResult> {
+    return $Call.ByID(1922847077, proxyURL);
 }

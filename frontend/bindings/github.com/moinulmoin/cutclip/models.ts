@@ -9,6 +9,9 @@ import * as engine$0 from "./internal/core/engine/models.js";
 import * as license$0 from "./internal/core/license/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as proxycfg$0 from "./internal/core/proxycfg/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as queue$0 from "./internal/core/queue/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -27,6 +30,7 @@ export interface BootstrapState {
     "cooldown": ytdlp$0.CooldownState;
     "jobs": queue$0.ExportJob[] | null;
     "update"?: updater$0.Info | null;
+    "proxy": proxycfg$0.Config;
 }
 
 export interface EnqueueRequest {

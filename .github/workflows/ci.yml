@@ -11,13 +11,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test-and-build:
-    name: Build & Test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
+  test-and-build-macos:
+    name: Build & Test (macOS)
+    runs-on: macos-latest
 
     steps:
       - name: Checkout
@@ -37,45 +33,29 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install Wails v3 & go-task
-        shell: bash
         run: |
           go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
           go install github.com/go-task/task/v3/cmd/task@latest
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Run Go unit & race tests
-        shell: bash
         run: go test -race -count=1 ./internal/...
 
       - name: Frontend typecheck & production build
-        shell: bash
         working-directory: frontend
         run: |
           npm ci
           npm run build
 
       - name: Build macOS binary
-        if: runner.os == 'macOS'
         run: wails3 build
 
-      - name: Build Windows amd64 binary
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          wails3 task windows:build ARCH=amd64
-
       - name: Verify embedded MCP stdio server handshake
-        shell: bash
         run: |
-          BIN="./bin/cutclip"
-          if [ "${RUNNER_OS}" = "Windows" ]; then
-            BIN="./bin/cutclip.exe"
-          fi
-          python3 - "$BIN" <<'PY'
-          import json, subprocess, sys
-          bin_path = sys.argv[1]
+          python3 - <<'PY'
+          import json, subprocess
           proc = subprocess.Popen(
-              [bin_path, "--mcp"],
+              ["./bin/cutclip", "--mcp"],
               stdin=subprocess.PIPE,
               stdout=subprocess.PIPE,
               stderr=subprocess.PIPE,

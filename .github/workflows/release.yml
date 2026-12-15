@@ -1,4 +1,4 @@
-name: CutClip v2 Release
+name: CutClip v2 Release (macOS)
 
 on:
   push:
@@ -19,7 +19,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.ver.outputs.version }}
-      numeric_version: ${{ steps.ver.outputs.numeric_version }}
       tag: ${{ steps.ver.outputs.tag }}
       is_draft: ${{ steps.ver.outputs.is_draft }}
     steps:
@@ -39,9 +38,7 @@ jobs:
             echo "Invalid semver version: $VERSION" >&2
             exit 1
           fi
-          NUMERIC_VERSION="${VERSION%%[-+]*}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "numeric_version=${NUMERIC_VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
   build-macos:
@@ -104,8 +101,8 @@ jobs:
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD || secrets.NOTARIZATION_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || secrets.TEAM_ID }}
         run: |
           mkdir -p dist
           APP_PATH="dist-stage/CutClip.app"
@@ -131,7 +128,7 @@ jobs:
             echo "::warning::APPLE_CERTIFICATE_BASE64 or APPLE_SIGNING_IDENTITY not set — creating unsigned macOS build."
           fi
 
-          # Package styled DMG via hdiutil
+          # Package DMG via hdiutil
           STAGE="${RUNNER_TEMP}/dmg-stage"
           rm -rf "${STAGE}" && mkdir -p "${STAGE}"
           cp -R "${APP_PATH}" "${STAGE}/CutClip.app"
@@ -148,7 +145,7 @@ jobs:
                 --wait
               xcrun stapler staple "${DMG_OUT}"
               xcrun stapler validate "${DMG_OUT}"
-              # Also notarize & staple CutClip.app directly for the .zip archive
+
               ditto -c -k --keepParent "${APP_PATH}" "${ZIP_OUT}"
               xcrun notarytool submit "${ZIP_OUT}" \
                 --apple-id "${APPLE_ID}" \
@@ -173,138 +170,12 @@ jobs:
           name: cutclip-macos
           path: dist/*
 
-  build-windows:
-    name: Package Windows amd64 (NSIS installer + portable .zip)
-    needs: prepare
-    runs-on: windows-latest
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-      NUMERIC_VERSION: ${{ needs.prepare.outputs.numeric_version }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.26'
-          cache: true
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Install Wails v3, go-task & NSIS
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $PSNativeCommandUseErrorActionPreference = $true
-          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
-          go install github.com/go-task/task/v3/cmd/task@latest
-          choco install nsis -y
-          $goBin = "$(go env GOPATH)\bin"
-          "$goBin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-
-      - name: Stamp version into Windows metadata
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $v = $env:VERSION
-          $num = $env:NUMERIC_VERSION
-          $info = Get-Content build/windows/info.json -Raw | ConvertFrom-Json
-          # Windows PE fixed version and NSIS VIProductVersion require strictly numeric X.Y.Z
-          $info.fixed.file_version = $num
-          $info.fixed.product_version = $num
-          $info.info."0409".FileVersion = $v
-          $info.info."0409".ProductVersion = $v
-          $info | ConvertTo-Json -Depth 6 | Set-Content build/windows/info.json -Encoding utf8
-
-          $nsh = Get-Content build/windows/nsis/wails_tools.nsh -Raw
-          $nsh = $nsh -replace '!define INFO_PRODUCTVERSION "[^"]+"', "!define INFO_PRODUCTVERSION `"$num`""
-          Set-Content build/windows/nsis/wails_tools.nsh $nsh -Encoding utf8
-
-      - name: Build frontend, syso & Windows amd64 executable
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $PSNativeCommandUseErrorActionPreference = $true
-          wails3 generate bindings -clean=true -ts -i
-          Push-Location frontend
-          npm ci
-          npm run build
-          Pop-Location
-          New-Item -ItemType Directory -Force -Path bin, dist | Out-Null
-          Push-Location build
-          wails3 generate syso -arch amd64 -icon windows/icon.ico -manifest windows/wails.exe.manifest -info windows/info.json -out ../wails_windows_amd64.syso
-          Pop-Location
-          $env:GOOS = "windows"
-          $env:GOARCH = "amd64"
-          $env:CGO_ENABLED = "0"
-          go build -tags production -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui -X main.AppVersion=$($env:VERSION)" -o bin/cutclip.exe .
-          Remove-Item -Force wails_windows_amd64.syso -ErrorAction SilentlyContinue
-
-      - name: Build NSIS installer & portable zip
-        shell: pwsh
-        env:
-          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
-          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
-        run: |
-          $ErrorActionPreference = "Stop"
-          $PSNativeCommandUseErrorActionPreference = $true
-          $v = $env:VERSION
-          $root = (Get-Location).Path
-          $exe = Join-Path $root "bin\cutclip.exe"
-
-          $signtool = $null
-          if ($env:WINDOWS_CERT_BASE64 -and $env:WINDOWS_CERT_PASSWORD) {
-            $signtool = (Get-Command signtool.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
-            if (-not $signtool) {
-              $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
-                Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName -First 1
-            }
-            if (-not $signtool) {
-              throw "signtool.exe not found on runner while WINDOWS_CERT_BASE64 is configured"
-            }
-            $pfx = Join-Path $env:RUNNER_TEMP "cutclip-win.pfx"
-            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_BASE64))
-            & $signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f $pfx /p $env:WINDOWS_CERT_PASSWORD $exe
-            if ($LASTEXITCODE -ne 0) { throw "signtool failed for cutclip.exe (exit $LASTEXITCODE)" }
-          }
-
-          wails3 generate webview2bootstrapper -dir "$root\build\windows\nsis"
-          Push-Location build/windows/nsis
-          makensis -DWAILS_INSTALL_SCOPE=user -DREQUEST_EXECUTION_LEVEL=user "-DARG_WAILS_AMD64_BINARY=$exe" project.nsi
-          if ($LASTEXITCODE -ne 0) { throw "makensis failed (exit $LASTEXITCODE)" }
-          Pop-Location
-
-          $rawInstaller = Join-Path $root "bin\cutclip-amd64-installer.exe"
-          $finalInstaller = Join-Path $root "dist\CutClip-$v-windows-amd64-setup.exe"
-          Copy-Item $rawInstaller $finalInstaller
-
-          if ($signtool) {
-            $pfx = Join-Path $env:RUNNER_TEMP "cutclip-win.pfx"
-            & $signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f $pfx /p $env:WINDOWS_CERT_PASSWORD $finalInstaller
-            if ($LASTEXITCODE -ne 0) { throw "signtool failed for installer (exit $LASTEXITCODE)" }
-          }
-
-          Compress-Archive -Path $exe -DestinationPath (Join-Path $root "dist\CutClip-$v-windows-amd64-portable.zip") -Force
-
-      - name: Upload Windows release artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: cutclip-windows
-          path: dist/*
-
   publish-release:
     name: Publish GitHub Release
-    needs: [prepare, build-macos, build-windows]
+    needs: [prepare, build-macos]
     runs-on: ubuntu-latest
     steps:
-      - name: Download all artifacts
+      - name: Download macOS artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-artifacts

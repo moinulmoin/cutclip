@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=CutClip
+Comment=Fast cross-platform video clipper for macOS and Windows
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/cutclip %u
+Terminal=false
+Type=Application
+Icon=cutclip
+Categories=Utility;
+StartupWMClass=cutclip
+
+ 

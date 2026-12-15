@@ -39,6 +39,11 @@ func descriptorPath(dataDir string) string {
 	return filepath.Join(dataDir, "ipc.json")
 }
 
+// SocketPath returns the IPC endpoint descriptor path on Windows (mirrors Unix SocketPath).
+func SocketPath(dataDir string) string {
+	return descriptorPath(dataDir)
+}
+
 // Listen starts a loopback TCP JSON IPC server authenticated by a random token stored
 // with an explicit current-user-only Windows DACL in AppData.
 // If another live CutClip instance is already listening, Listen returns ErrAlreadyListening.

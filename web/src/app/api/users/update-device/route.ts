@@ -1,19 +1,50 @@
+import { polarApi } from "@/lib/polar";
 import { prisma } from "@/lib/prisma";
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+
+const updateDeviceSchema = z.object({
+  deviceId: z.string().trim().min(4).max(128),
+  license: z.string().trim().min(6).max(128),
+});
 
 export async function PUT(request: NextRequest) {
   try {
-    const { deviceId, license } = await request.json();
-
-    // Validate required fields
-    if (!deviceId || !license) {
+    const rawBody = await request.json().catch(() => null);
+    const parsed = updateDeviceSchema.safeParse(rawBody);
+    if (!parsed.success) {
       return NextResponse.json(
-        { success: false, message: "Device ID and license key are required", data: null },
+        { success: false, message: "Valid device ID and license key are required", data: null },
         { status: 400 }
       );
     }
 
-    // Find the device
+    const { deviceId, license } = parsed.data;
+    const organizationId = process.env.POLAR_ORGANIZATION_ID;
+    if (!organizationId) {
+      return NextResponse.json(
+        { success: false, message: "License server misconfigured", data: null },
+        { status: 503 }
+      );
+    }
+
+    // 1. Always verify the license against Polar BEFORE mutating device ownership in DB.
+    try {
+      await polarApi.customerPortal.licenseKeys.validate({
+        key: license,
+        organizationId,
+        conditions: {
+          deviceId,
+        },
+      });
+    } catch {
+      return NextResponse.json(
+        { success: false, message: "Invalid or revoked license key", data: null },
+        { status: 403 }
+      );
+    }
+
+    // 2. Find the target device
     const targetDevice = await prisma.device.findUnique({
       where: { deviceId },
       select: {
@@ -22,10 +53,10 @@ export async function PUT(request: NextRequest) {
         userId: true,
         user: {
           select: {
-            license: true
-          }
-        }
-      }
+            license: true,
+          },
+        },
+      },
     });
 
     if (!targetDevice) {
@@ -35,7 +66,6 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    // Check if license is already assigned to this device
     if (targetDevice.user?.license === license) {
       return NextResponse.json(
         { success: true, message: "License key already assigned to this device", data: null },
@@ -43,33 +73,49 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    // Find or create user with this license
+    // 3. Prevent hijacking a license already bound to another device
     let user = await prisma.user.findFirst({
-      where: { license }
+      where: { license },
+      select: {
+        id: true,
+        license: true,
+        device: {
+          select: {
+            deviceId: true,
+          },
+        },
+      },
     });
 
-    if (!user) {
-      // Create new user with this license
-      user = await prisma.user.create({
-        data: { license }
-      });
+    if (user?.device?.some((d) => d.deviceId !== deviceId)) {
+      return NextResponse.json(
+        { success: false, message: "License already used on another device", data: null },
+        { status: 409 }
+      );
     }
 
-    // Update device to link with the user
+    if (!user) {
+      const created = await prisma.user.create({
+        data: { license },
+        select: { id: true, license: true },
+      });
+      user = { ...created, device: [] };
+    }
+
     const updatedDevice = await prisma.device.update({
       where: { deviceId },
       data: {
-        userId: user.id
+        userId: user.id,
       },
       select: {
         deviceId: true,
         user: {
           select: {
             id: true,
-            license: true
-          }
-        }
-      }
+            license: true,
+          },
+        },
+      },
     });
 
     return NextResponse.json({
@@ -80,12 +126,11 @@ export async function PUT(request: NextRequest) {
           deviceId: updatedDevice.deviceId,
           user: {
             id: updatedDevice.user!.id,
-            license: updatedDevice.user!.license
-          }
-        }
-      }
+            license: updatedDevice.user!.license,
+          },
+        },
+      },
     });
-
   } catch (error) {
     console.error("Error updating device license:", error);
     return NextResponse.json(

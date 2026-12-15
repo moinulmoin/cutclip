@@ -63,7 +63,12 @@ jobs:
 
       - name: Add cached tools to PATH
         shell: bash
-        run: echo "$HOME/cutclip-ci-tools" >> "$GITHUB_PATH"
+        run: |
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            cygpath -w "$HOME/cutclip-ci-tools" >> "$GITHUB_PATH"
+          else
+            echo "$HOME/cutclip-ci-tools" >> "$GITHUB_PATH"
+          fi
 
       - name: Run Go unit & race tests
         shell: bash

@@ -1,0 +1,102 @@
+name: CutClip v2 CI
+
+on:
+  push:
+    branches: [v2, main]
+  pull_request:
+    branches: [v2, main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    name: Build & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Wails v3 & go-task
+        shell: bash
+        run: |
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+          go install github.com/go-task/task/v3/cmd/task@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Run Go unit & race tests
+        shell: bash
+        run: go test -race -count=1 ./internal/...
+
+      - name: Frontend typecheck & production build
+        shell: bash
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build macOS binary
+        if: runner.os == 'macOS'
+        run: wails3 build
+
+      - name: Build Windows amd64 binary
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          wails3 task windows:build ARCH=amd64
+
+      - name: Verify embedded MCP stdio server handshake
+        shell: bash
+        run: |
+          BIN="./bin/cutclip"
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            BIN="./bin/cutclip.exe"
+          fi
+          python3 - "$BIN" <<'PY'
+          import json, subprocess, sys
+          bin_path = sys.argv[1]
+          proc = subprocess.Popen(
+              [bin_path, "--mcp"],
+              stdin=subprocess.PIPE,
+              stdout=subprocess.PIPE,
+              stderr=subprocess.PIPE,
+              text=True,
+              bufsize=1,
+          )
+          def send(obj):
+              proc.stdin.write(json.dumps(obj) + "\n")
+              proc.stdin.flush()
+          send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "ci", "version": "1.0"}}})
+          r1 = json.loads(proc.stdout.readline())
+          assert r1["id"] == 1 and "result" in r1, r1
+          send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+          send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+          r2 = json.loads(proc.stdout.readline())
+          names = {t["name"] for t in r2["result"]["tools"]}
+          expected = {"inspect_media", "find_highlights", "get_transcript", "set_timeline_clips", "export_clips", "get_queue_status"}
+          assert names == expected, f"unexpected tools: {names}"
+          proc.stdin.close()
+          stderr = proc.stderr.read()
+          rc = proc.wait(timeout=10)
+          assert rc == 0 and stderr == "", f"rc={rc} stderr={stderr!r}"
+          print("CI MCP smoke test passed:", sorted(names))
+          PY

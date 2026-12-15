@@ -19,6 +19,9 @@ import type * as license$0 from "../../../../moinulmoin/cutclip/internal/core/li
 import type * as queue$0 from "../../../../moinulmoin/cutclip/internal/core/queue/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import type * as updater$0 from "../../../../moinulmoin/cutclip/internal/core/updater/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import type * as ytdlp$0 from "../../../../moinulmoin/cutclip/internal/core/ytdlp/models.js";
 
 declare module "@wailsio/runtime" {
@@ -26,9 +29,11 @@ declare module "@wailsio/runtime" {
         interface CustomEvents {
             "cooldown:updated": ytdlp$0.CooldownState;
             "engine:progress": engine$0.Progress;
+            "file:dropped": string;
             "license:updated": license$0.Status;
             "mcp:timeline_clips": main$0.MCPTimelinePush;
             "queue:updated": queue$0.ExportJob[] | null;
+            "update:available": updater$0.Info;
         }
     }
 }

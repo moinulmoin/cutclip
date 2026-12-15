@@ -129,6 +129,44 @@ func (m *Manager) Cancel(jobID string) {
 	m.notify(snap)
 }
 
+func (m *Manager) Retry(jobID string) bool {
+	m.mu.Lock()
+	retried := false
+	for i := range m.jobs {
+		if m.jobs[i].ID == jobID && (m.jobs[i].Status == StatusFailed || m.jobs[i].Status == StatusCanceled) {
+			m.jobs[i].Status = StatusQueued
+			m.jobs[i].Progress = 0
+			m.jobs[i].Error = ""
+			m.jobs[i].OutputPath = ""
+			m.jobs[i].SRTPath = ""
+			m.jobs[i].UpdatedAt = time.Now()
+			retried = true
+			break
+		}
+	}
+	if !retried {
+		m.mu.Unlock()
+		return false
+	}
+	m.saveLocked()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	m.notify(snap)
+	m.wake()
+	return true
+}
+
+func (m *Manager) Lookup(jobID string) (ExportJob, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, j := range m.jobs {
+		if j.ID == jobID {
+			return j, true
+		}
+	}
+	return ExportJob{}, false
+}
+
 func (m *Manager) ClearCompleted() {
 	m.mu.Lock()
 	kept := make([]ExportJob, 0, len(m.jobs))

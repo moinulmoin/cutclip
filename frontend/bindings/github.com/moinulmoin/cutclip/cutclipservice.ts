@@ -30,6 +30,9 @@ import * as license$0 from "./internal/core/license/models.js";
 import * as queue$0 from "./internal/core/queue/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as updater$0 from "./internal/core/updater/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as ytdlp$0 from "./internal/core/ytdlp/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
@@ -42,6 +45,10 @@ export function ActivateLicense(key: string): $CancellablePromise<license$0.Stat
 
 export function CancelJob(jobID: string): $CancellablePromise<void> {
     return $Call.ByID(2277018004, jobID);
+}
+
+export function CheckForUpdates(): $CancellablePromise<updater$0.Info> {
+    return $Call.ByID(1580172686);
 }
 
 export function ClearCompletedJobs(): $CancellablePromise<void> {
@@ -92,6 +99,14 @@ export function LoadRemoteURL(rawURL: string): $CancellablePromise<$models.Loade
     return $Call.ByID(185896994, rawURL);
 }
 
+export function LoadSubtitleFile(filePath: string): $CancellablePromise<captions$0.Cue[] | null> {
+    return $Call.ByID(2808079817, filePath);
+}
+
+export function OpenUpdateURL(rawURL: string): $CancellablePromise<void> {
+    return $Call.ByID(1747277399, rawURL);
+}
+
 export function PickLocalFile(): $CancellablePromise<$models.LoadedSource | null> {
     return $Call.ByID(3812408099);
 }
@@ -110,6 +125,10 @@ export function PreviewFeedbackLogs(): $CancellablePromise<string> {
 
 export function ResetCooldown(): $CancellablePromise<ytdlp$0.CooldownState> {
     return $Call.ByID(768776427);
+}
+
+export function RetryJob(jobID: string): $CancellablePromise<void> {
+    return $Call.ByID(3645949802, jobID);
 }
 
 export function RevealInFolder(filePath: string): $CancellablePromise<void> {

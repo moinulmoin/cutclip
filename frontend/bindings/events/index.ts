@@ -19,6 +19,11 @@ export const CooldownUpdated = "cooldown:updated";
 export const EngineProgress = "engine:progress";
 
 /**
+ * Name of the custom event "file:dropped".
+ */
+export const FileDropped = "file:dropped";
+
+/**
  * Name of the custom event "license:updated".
  */
 export const LicenseUpdated = "license:updated";
@@ -32,4 +37,9 @@ export const McpTimelineClips = "mcp:timeline_clips";
  * Name of the custom event "queue:updated".
  */
 export const QueueUpdated = "queue:updated";
+
+/**
+ * Name of the custom event "update:available".
+ */
+export const UpdateAvailable = "update:available";
 

@@ -12,6 +12,9 @@ import * as license$0 from "./internal/core/license/models.js";
 import * as queue$0 from "./internal/core/queue/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as updater$0 from "./internal/core/updater/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as ytdlp$0 from "./internal/core/ytdlp/models.js";
 
 export interface BootstrapState {
@@ -23,6 +26,7 @@ export interface BootstrapState {
     "license": license$0.Status;
     "cooldown": ytdlp$0.CooldownState;
     "jobs": queue$0.ExportJob[] | null;
+    "update"?: updater$0.Info | null;
 }
 
 export interface EnqueueRequest {

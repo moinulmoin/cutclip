@@ -20,14 +20,15 @@ import (
 	"github.com/moinulmoin/cutclip/internal/core/media"
 	"github.com/moinulmoin/cutclip/internal/core/paths"
 	"github.com/moinulmoin/cutclip/internal/core/queue"
+	"github.com/moinulmoin/cutclip/internal/core/updater"
 	"github.com/moinulmoin/cutclip/internal/core/ytdlp"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-const (
-	AppVersion          = "2.0.0"
-	PolarOrganizationID = "96798005-5ded-42a9-b477-b0753868ba6f"
-)
+// AppVersion can be overridden at build time via -ldflags "-X main.AppVersion=2.0.1".
+var AppVersion = "2.0.0"
+
+const PolarOrganizationID = "96798005-5ded-42a9-b477-b0753868ba6f"
 
 type BootstrapState struct {
 	AppVersion string              `json:"appVersion"`
@@ -38,6 +39,7 @@ type BootstrapState struct {
 	License    license.Status      `json:"license"`
 	Cooldown   ytdlp.CooldownState `json:"cooldown"`
 	Jobs       []queue.ExportJob   `json:"jobs"`
+	Update     *updater.Info       `json:"update,omitempty"`
 }
 
 type LoadedSource struct {
@@ -109,6 +111,8 @@ type CutClipService struct {
 
 	installMu  sync.Mutex
 	installing bool
+	updateMu   sync.Mutex
+	updateInfo *updater.Info
 }
 
 func NewCutClipService() (*CutClipService, error) {
@@ -178,6 +182,17 @@ func (s *CutClipService) bindApp(app *application.App) {
 		st := s.licenseMgr.RevalidateIfNeeded(context.Background())
 		if s.app != nil {
 			s.app.Event.Emit("license:updated", st)
+		}
+	}()
+	go func() {
+		if info, err := updater.CheckLatest(context.Background(), AppVersion, ""); err == nil && info.Available {
+			s.updateMu.Lock()
+			copied := info
+			s.updateInfo = &copied
+			s.updateMu.Unlock()
+			if s.app != nil {
+				s.app.Event.Emit("update:available", info)
+			}
 		}
 	}()
 }
@@ -271,6 +286,14 @@ func (s *CutClipService) handleIPC(ctx context.Context, req ipc.Request) ipc.Res
 }
 
 func (s *CutClipService) GetBootstrapState() BootstrapState {
+	s.updateMu.Lock()
+	var upd *updater.Info
+	if s.updateInfo != nil {
+		c := *s.updateInfo
+		upd = &c
+	}
+	s.updateMu.Unlock()
+
 	return BootstrapState{
 		AppVersion: AppVersion,
 		OS:         runtime.GOOS,
@@ -280,6 +303,7 @@ func (s *CutClipService) GetBootstrapState() BootstrapState {
 		License:    s.licenseMgr.Status(),
 		Cooldown:   s.cooldown.Status(),
 		Jobs:       s.queueMgr.List(),
+		Update:     upd,
 	}
 }
 
@@ -417,13 +441,20 @@ func (s *CutClipService) PickSubtitleFile() ([]captions.Cue, error) {
 	if err != nil || path == "" {
 		return nil, nil
 	}
-	raw, err := os.ReadFile(path)
+	return s.LoadSubtitleFile(path)
+}
+
+func (s *CutClipService) LoadSubtitleFile(filePath string) ([]captions.Cue, error) {
+	if !s.licenseMgr.IsPro() {
+		return nil, fmt.Errorf("PRO_REQUIRED: Caption burn-in requires CutClip Pro.")
+	}
+	raw, err := os.ReadFile(filePath)
 	if err != nil {
 		return nil, err
 	}
 	cues := captions.ParseSubtitles(string(raw))
 	if len(cues) == 0 {
-		return nil, fmt.Errorf("no valid subtitle cues found in %s", filepath.Base(path))
+		return nil, fmt.Errorf("no valid subtitle cues found in %s", filepath.Base(filePath))
 	}
 	return cues, nil
 }
@@ -503,6 +534,29 @@ func (s *CutClipService) CancelJob(jobID string) {
 	s.queueMgr.Cancel(jobID)
 }
 
+func (s *CutClipService) RetryJob(jobID string) error {
+	job, ok := s.queueMgr.Lookup(jobID)
+	if !ok {
+		return fmt.Errorf("job not found")
+	}
+	if !s.licenseMgr.IsPro() {
+		c := job.Clip
+		if c.AspectRatio != "" && c.AspectRatio != queue.AspectOriginal {
+			return fmt.Errorf("PRO_REQUIRED: 9:16 and 1:1 reframing requires CutClip Pro.")
+		}
+		if c.Preset == queue.PresetDiscord10M || c.Preset == queue.PresetGIF || c.Preset == queue.PresetProRes {
+			return fmt.Errorf("PRO_REQUIRED: %s export preset requires CutClip Pro.", c.Preset)
+		}
+		if c.BurnCaptions || c.ExportSRT {
+			return fmt.Errorf("PRO_REQUIRED: Caption burn-in & SRT sidecars require CutClip Pro.")
+		}
+	}
+	if !s.queueMgr.Retry(jobID) {
+		return fmt.Errorf("job is not in a retryable state")
+	}
+	return nil
+}
+
 func (s *CutClipService) ClearCompletedJobs() {
 	s.queueMgr.ClearCompleted()
 }
@@ -557,4 +611,18 @@ func (s *CutClipService) PreviewFeedbackLogs() string {
 
 func (s *CutClipService) SubmitFeedback(req feedback.Request) error {
 	return s.feedbackCl.Submit(context.Background(), req)
+}
+
+func (s *CutClipService) CheckForUpdates() (updater.Info, error) {
+	return updater.CheckLatest(context.Background(), AppVersion, "")
+}
+
+func (s *CutClipService) OpenUpdateURL(rawURL string) error {
+	if !updater.IsAllowedReleaseURL(rawURL) {
+		return fmt.Errorf("invalid release URL")
+	}
+	if s.app != nil {
+		return s.app.Browser.OpenURL(rawURL)
+	}
+	return nil
 }

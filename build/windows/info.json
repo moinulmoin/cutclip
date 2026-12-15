@@ -9,9 +9,9 @@
 			"ProductVersion": "2.0.0",
 			"CompanyName": "Ideaplexa LLC",
 			"FileDescription": "Fast cross-platform video clipper for macOS and Windows",
-			"LegalCopyright": "© 2026, My Company",
+			"LegalCopyright": "© 2026 Ideaplexa LLC",
 			"ProductName": "CutClip",
-			"Comments": "This is a comment"
+			"Comments": "CutClip v2 — Fast cross-platform video clipper"
 		}
 	}
 }

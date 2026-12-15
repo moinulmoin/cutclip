@@ -10,8 +10,10 @@ import (
 	"github.com/moinulmoin/cutclip/internal/core/license"
 	"github.com/moinulmoin/cutclip/internal/core/mcpserver"
 	"github.com/moinulmoin/cutclip/internal/core/queue"
+	"github.com/moinulmoin/cutclip/internal/core/updater"
 	"github.com/moinulmoin/cutclip/internal/core/ytdlp"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 //go:embed all:frontend/dist
@@ -23,6 +25,8 @@ func init() {
 	application.RegisterEvent[ytdlp.CooldownState]("cooldown:updated")
 	application.RegisterEvent[license.Status]("license:updated")
 	application.RegisterEvent[MCPTimelinePush]("mcp:timeline_clips")
+	application.RegisterEvent[string]("file:dropped")
+	application.RegisterEvent[updater.Info]("update:available")
 }
 
 func main() {
@@ -58,12 +62,13 @@ func main() {
 
 	svc.bindApp(app)
 
-	app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:     "CutClip",
-		Width:     1280,
-		Height:    800,
-		MinWidth:  980,
-		MinHeight: 640,
+	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title:          "CutClip",
+		Width:          1280,
+		Height:         800,
+		MinWidth:       980,
+		MinHeight:      640,
+		EnableFileDrop: true,
 		Mac: application.MacWindow{
 			InvisibleTitleBarHeight: 42,
 			Backdrop:                application.MacBackdropNormal,
@@ -71,6 +76,13 @@ func main() {
 		},
 		BackgroundColour: application.NewRGB(11, 13, 18),
 		URL:              "/",
+	})
+
+	win.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
+		files := e.Context().DroppedFiles()
+		if len(files) > 0 && files[0] != "" {
+			app.Event.Emit("file:dropped", files[0])
+		}
 	})
 
 	if err := app.Run(); err != nil {

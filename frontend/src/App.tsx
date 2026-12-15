@@ -36,6 +36,7 @@ import type { Progress as EngineProgress } from "../bindings/github.com/moinulmo
 import type { Candidate as HighlightCandidate } from "../bindings/github.com/moinulmoin/cutclip/internal/core/highlights/models.js";
 import type { Status as LicenseStatus } from "../bindings/github.com/moinulmoin/cutclip/internal/core/license/models.js";
 import type { ExportJob } from "../bindings/github.com/moinulmoin/cutclip/internal/core/queue/models.js";
+import type { Info as UpdateInfo } from "../bindings/github.com/moinulmoin/cutclip/internal/core/updater/models.js";
 import type { CooldownState } from "../bindings/github.com/moinulmoin/cutclip/internal/core/ytdlp/models.js";
 
 import { EngineSetupView } from "./components/EngineSetupView";
@@ -87,10 +88,15 @@ export default function App() {
   const [licenseStatus, setLicenseStatus] = useState<LicenseStatus | null>(null);
   const [cooldown, setCooldown] = useState<CooldownState | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
 
   // Track whether newer live events arrived while GetBootstrapState() was in flight
   const liveFlags = useRef({ jobs: false, license: false, cooldown: false });
   const sourceVersionRef = useRef(0);
+  const previewingSelectionRef = useRef(false);
+  const handleDroppedPathRef = useRef<(filePath: string) => void>(() => {});
 
   // Modals
   const [showLicense, setShowLicense] = useState(false);
@@ -163,12 +169,27 @@ export default function App() {
       showToast(`AI Agent pushed ${mapped.length} clip${mapped.length === 1 ? "" : "s"} onto your timeline!`);
     });
 
+    const offFileDrop = Events.On(AppEvents.FileDropped, (ev) => {
+      setIsDraggingFile(false);
+      const dropped = typeof ev.data === "string" ? ev.data : "";
+      if (dropped) {
+        handleDroppedPathRef.current(dropped);
+      }
+    });
+    const offUpdate = Events.On(AppEvents.UpdateAvailable, (ev) => {
+      const info = ev.data as UpdateInfo | undefined;
+      if (info?.available) {
+        setUpdateInfo(info);
+      }
+    });
+
     CutClip.GetBootstrapState().then((st) => {
       setBootstrap(st);
       setOutputDir(st.outputDir);
       if (!liveFlags.current.jobs) setJobs(st.jobs || []);
       if (!liveFlags.current.cooldown) setCooldown(st.cooldown);
       if (!liveFlags.current.license) setLicenseStatus(st.license);
+      if (st.update?.available) setUpdateInfo((prev) => prev ?? st.update ?? null);
     });
 
     return () => {
@@ -177,6 +198,8 @@ export default function App() {
       offCooldown();
       offLicense();
       offMcpPush();
+      offFileDrop();
+      offUpdate();
     };
   }, [showToast]);
 
@@ -262,12 +285,24 @@ export default function App() {
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
     if (!v) return;
+    previewingSelectionRef.current = false;
     if (v.paused) {
       v.play().catch(() => {});
     } else {
       v.pause();
     }
   }, []);
+
+  const handlePlaySelection = useCallback(() => {
+    const v = videoRef.current;
+    if (!v || !source || outPoint <= inPoint) return;
+    previewingSelectionRef.current = true;
+    v.currentTime = inPoint;
+    setCurrentTime(inPoint);
+    v.play().catch(() => {
+      previewingSelectionRef.current = false;
+    });
+  }, [source, inPoint, outPoint]);
 
   // NLE Keyboard shortcuts: Space, I, O, Left/Right
   useEffect(() => {
@@ -309,6 +344,7 @@ export default function App() {
 
   const applyLoadedSource = (loaded: LoadedSource) => {
     sourceVersionRef.current += 1;
+    previewingSelectionRef.current = false;
     setSource(loaded);
     setSourceError(null);
     setClips([]);
@@ -319,6 +355,46 @@ export default function App() {
     setCurrentTime(0);
     setInPoint(0);
     setOutPoint(Math.min(loaded.duration || 15, 30));
+  };
+
+  handleDroppedPathRef.current = async (filePath: string) => {
+    const lower = filePath.toLowerCase();
+    if (lower.endsWith(".srt") || lower.endsWith(".vtt")) {
+      if (!source) {
+        showToast("Load a video first, then drop an .SRT or .VTT file to attach captions.");
+        return;
+      }
+      const reqVersion = sourceVersionRef.current;
+      setLoadingCaptions(true);
+      try {
+        const cues = await CutClip.LoadSubtitleFile(filePath);
+        if (sourceVersionRef.current !== reqVersion) return;
+        if (cues?.length) {
+          setCaptionCues(cues);
+          setBurnCaptions(true);
+          showToast(`Imported ${cues.length} subtitle cues from dropped file!`);
+        }
+      } catch (err) {
+        if (sourceVersionRef.current === reqVersion) handleProGateError(err);
+      } finally {
+        if (sourceVersionRef.current === reqVersion) setLoadingCaptions(false);
+      }
+      return;
+    }
+
+    setSourceError(null);
+    setLoadingSource(true);
+    try {
+      const loaded = await CutClip.LoadLocalFile(filePath);
+      if (loaded) {
+        applyLoadedSource(loaded);
+        showToast(`Loaded ${loaded.title}`);
+      }
+    } catch (err) {
+      setSourceError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingSource(false);
+    }
   };
 
   const handleOpenLocalFile = async () => {
@@ -558,11 +634,33 @@ export default function App() {
       j.status === "exporting" ||
       j.status === "paused_cooldown"
   ).length;
+  const selectionDuration = Math.max(0, outPoint - inPoint);
+  const activeCaption =
+    burnCaptions && captionCues.length > 0 && preset !== "audio_mp3"
+      ? captionCues.find((c) => currentTime >= c.start && currentTime <= c.end)
+      : undefined;
 
   return (
-    <div className="flex h-full w-full flex-col bg-[#0B0D12] text-zinc-100">
+    <div
+      data-file-drop-target
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!isDraggingFile) setIsDraggingFile(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setIsDraggingFile(false);
+      }}
+      onDrop={() => setIsDraggingFile(false)}
+      className={`relative flex h-full w-full flex-col bg-[#0B0D12] text-zinc-100 ${
+        isDraggingFile ? "ring-2 ring-inset ring-indigo-400" : ""
+      }`}
+    >
       {/* Top Studio Header Bar */}
-      <header className="drag-region flex h-13 shrink-0 items-center gap-3 border-b border-white/8 bg-[#0E111A] pl-20 pr-4">
+      <header
+        className={`drag-region flex h-13 shrink-0 items-center gap-3 border-b border-white/8 bg-[#0E111A] pr-4 ${
+          bootstrap.os === "darwin" ? "pl-20" : "pl-4"
+        }`}
+      >
         <div className="flex items-center gap-2">
           <img src="/logo.png" alt="CutClip" className="h-6 w-6 rounded-md" />
           <span className="text-sm font-semibold tracking-tight text-white">CutClip</span>
@@ -606,6 +704,16 @@ export default function App() {
 
         {/* Right Controls */}
         <div className="no-drag flex items-center gap-2">
+          {updateInfo?.available && (updateInfo.downloadUrl || updateInfo.releaseUrl) && (
+            <button
+              type="button"
+              onClick={() => CutClip.OpenUpdateURL(updateInfo.downloadUrl || updateInfo.releaseUrl || "")}
+              title={`Download CutClip v${updateInfo.latestVersion}`}
+              className="inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25"
+            >
+              Update v{updateInfo.latestVersion}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowMCP(true)}
@@ -677,32 +785,64 @@ export default function App() {
           )}
 
           {!source ? (
-            <div className="flex flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-white/12 bg-[#0F131D]/60 p-8 text-center">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-500/15 text-indigo-400">
+            <div className="flex flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-[#0F131D]/70 p-8 text-center transition hover:border-indigo-400/40">
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-500/15 text-indigo-400 shadow-inner">
                 <Scissors className="h-7 w-7" />
               </div>
-              <h2 className="mt-4 text-lg font-semibold text-white">Drop into CutClip v2 Studio</h2>
-              <p className="mt-1 max-w-md text-xs text-zinc-400">
-                Open a local video file (MP4, MOV, MKV, WebM), paste any YouTube / web URL, or connect your AI agent
-                via MCP to auto-find highlights, reframe to 9:16, burn captions, and batch export.
+              <h2 className="mt-4 text-lg font-semibold text-white">Drop a video or paste a link to start clipping</h2>
+              <p className="mt-1 max-w-lg text-xs text-zinc-400">
+                Drag any MP4, MOV, MKV, or WebM straight into this window, or paste a YouTube / web URL below.
               </p>
-              <div className="mt-5 flex items-center gap-3">
+
+              {/* Center Hero URL Input */}
+              <div className="mt-5 flex w-full max-w-lg items-center gap-2">
+                <div className="relative flex-1">
+                  <Link2 className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+                  <input
+                    type="url"
+                    value={urlInput}
+                    onChange={(e) => setUrlInput(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && handleLoadURL()}
+                    placeholder="https://youtube.com/watch?v=..."
+                    className="w-full rounded-xl border border-white/12 bg-[#090B10] py-2.5 pr-24 pl-9 text-xs text-white placeholder-zinc-500 focus:border-indigo-400 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleLoadURL}
+                    disabled={loadingSource || !urlInput.trim()}
+                    className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-400 disabled:opacity-40"
+                  >
+                    {loadingSource ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Load URL"}
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
                 <button
                   type="button"
                   onClick={handleOpenLocalFile}
-                  className="inline-flex items-center gap-2 rounded-lg bg-indigo-500 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-400"
+                  disabled={loadingSource}
+                  className="inline-flex items-center gap-2 rounded-lg border border-white/12 bg-white/8 px-4 py-2 text-xs font-semibold text-white hover:bg-white/12 disabled:opacity-50"
                 >
-                  <FolderOpen className="h-4 w-4" />
-                  Open Local Video
+                  <FolderOpen className="h-4 w-4 text-indigo-400" />
+                  Browse Local Video
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowMCP(true)}
-                  className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-4 py-2 text-xs font-medium text-zinc-200 hover:bg-white/10"
+                  className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-4 py-2 text-xs font-medium text-zinc-300 hover:bg-white/10 hover:text-white"
                 >
                   <Bot className="h-4 w-4 text-indigo-400" />
                   Connect AI Agent (MCP)
                 </button>
+              </div>
+
+              <div className="mt-7 flex flex-wrap items-center justify-center gap-4 text-[11px] text-zinc-500">
+                <span>1. Drop video or paste URL</span>
+                <span className="text-zinc-700">•</span>
+                <span>2. Drag timeline or press I / O</span>
+                <span className="text-zinc-700">•</span>
+                <span>3. Fast Cut MP4 or 9:16 + Captions</span>
               </div>
             </div>
           ) : (
@@ -747,7 +887,15 @@ export default function App() {
                   <video
                     ref={videoRef}
                     playsInline
-                    onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                    onTimeUpdate={(e) => {
+                      const t = e.currentTarget.currentTime;
+                      setCurrentTime(t);
+                      if (previewingSelectionRef.current && t >= outPoint) {
+                        e.currentTarget.pause();
+                        e.currentTarget.currentTime = outPoint;
+                        previewingSelectionRef.current = false;
+                      }
+                    }}
                     onPlay={() => setIsPlaying(true)}
                     onPause={() => setIsPlaying(false)}
                     onClick={togglePlay}
@@ -776,10 +924,18 @@ export default function App() {
                     />
                   </div>
                 )}
+                {/* Live Burn-in Caption Preview */}
+                {activeCaption && (
+                  <div className="pointer-events-none absolute right-6 bottom-5 left-6 flex justify-center">
+                    <span className="max-w-md rounded-lg bg-black/75 px-3.5 py-1.5 text-center text-sm font-bold text-white shadow-lg ring-1 ring-white/10">
+                      {activeCaption.text}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* Transport & Mark Controls */}
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
@@ -804,6 +960,16 @@ export default function App() {
                     title="Forward 5s"
                   >
                     <SkipForward className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePlaySelection}
+                    disabled={selectionDuration <= 0}
+                    title="Preview just the selected In → Out clip"
+                    className="ml-1 inline-flex items-center gap-1 rounded-lg border border-indigo-400/30 bg-indigo-500/10 px-2.5 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/20 disabled:opacity-40"
+                  >
+                    <Play className="h-3 w-3" />
+                    Preview Clip ({formatDurationCompact(selectionDuration)})
                   </button>
                 </div>
 
@@ -1132,7 +1298,9 @@ export default function App() {
                   className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Sparkles className="h-4 w-4" />
-                  Export {clips.length > 0 ? `${clips.length} Clips` : "Current Selection"}
+                  {clips.length > 0
+                    ? `Export ${clips.length} Clip${clips.length > 1 ? "s" : ""}`
+                    : `Export Selection (${formatDurationCompact(selectionDuration)})`}
                 </button>
               </div>
             </div>
@@ -1286,11 +1454,62 @@ export default function App() {
                       )}
 
                       {job.status === "failed" && (
-                        <p className="mt-1.5 text-[11px] text-red-400">{job.error || "Export failed"}</p>
+                        <div className="mt-2 space-y-1.5">
+                          <p className="text-[11px] text-red-400">{job.error || "Export failed"}</p>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await CutClip.RetryJob(job.id);
+                                  showToast(`Retrying ${job.clip.name || job.title}...`);
+                                } catch (err) {
+                                  handleProGateError(err);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md bg-white/8 px-2 py-0.5 text-[11px] font-medium text-zinc-200 hover:bg-white/15"
+                            >
+                              <RefreshCw className="h-3 w-3" />
+                              Retry
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFeedbackModal({
+                                  open: true,
+                                  category: "bug",
+                                  context: "ExportQueue",
+                                  prefill: `Export failed for "${job.clip.name || job.title}" (${job.sourceType}, preset=${job.clip.preset || "mp4"}):\n${job.error || "Unknown error"}\n\n`,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-md border border-red-400/25 bg-red-500/10 px-2 py-0.5 text-[11px] font-medium text-red-200 hover:bg-red-500/20"
+                            >
+                              <MessageSquareWarning className="h-3 w-3" />
+                              Report
+                            </button>
+                          </div>
+                        </div>
                       )}
 
                       {job.status === "canceled" && (
-                        <p className="mt-1.5 text-[11px] text-zinc-500">Canceled</p>
+                        <div className="mt-1.5 flex items-center justify-between">
+                          <p className="text-[11px] text-zinc-500">Canceled</p>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await CutClip.RetryJob(job.id);
+                                showToast(`Re-queued ${job.clip.name || job.title}`);
+                              } catch (err) {
+                                handleProGateError(err);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md bg-white/8 px-2 py-0.5 text-[11px] font-medium text-zinc-300 hover:bg-white/15"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            Retry
+                          </button>
+                        </div>
                       )}
                     </div>
                   ))

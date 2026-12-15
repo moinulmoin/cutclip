@@ -138,9 +138,13 @@ func (m *Manager) Activate(ctx context.Context, rawKey string) (Status, error) {
 		}
 	}
 
-	// Historical v1 Polar benefits without limit_activations return HTTP 403 on /activate.
-	// Fall back to /validate with increment_usage: 0 so existing lifetime buyers are grandfathered.
-	if code == http.StatusForbidden {
+	if m.logger != nil {
+		m.logger.Warn("license", "polar /activate returned HTTP %d: %s", code, extractPolarError(body, code))
+	}
+
+	// Historical v1 Polar benefits without limit_activations return HTTP 403 or 422 on /activate.
+	// Fall back cleanly to /validate with increment_usage: 0 so existing lifetime buyers are grandfathered.
+	if code == http.StatusForbidden || code == http.StatusUnprocessableEntity {
 		if ok, vErr := m.validateKeyDirect(ctx, key, ""); ok && vErr == nil {
 			m.mu.Lock()
 			m.saved = &persistedLicense{

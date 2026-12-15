@@ -29,7 +29,8 @@ import (
 // AppVersion can be overridden at build time via -ldflags "-X main.AppVersion=2.0.1".
 var AppVersion = "2.0.0"
 
-const PolarOrganizationID = "96798005-5ded-42a9-b477-b0753868ba6f"
+// PolarOrganizationID is the live production Polar organization ID for CutClip.
+const PolarOrganizationID = "62f7c153-5a03-4f00-97b4-5183df86a0d9"
 
 type BootstrapState struct {
 	AppVersion string              `json:"appVersion"`
@@ -157,7 +158,7 @@ func NewCutClipService() (*CutClipService, error) {
 	})
 
 	orgID := resolvePolarOrgID()
-	svc.licenseMgr = license.NewManager(dirs.DataDir, orgID, "", logger)
+	svc.licenseMgr = license.NewManager(dirs.DataDir, orgID, os.Getenv("CUTCLIP_POLAR_BASE_URL"), logger)
 	svc.feedbackCl = feedback.NewClient("", AppVersion, logger)
 
 	if ipcSrv, ipcErr := ipc.Listen(dirs.DataDir, svc.handleIPC); ipcErr == nil {

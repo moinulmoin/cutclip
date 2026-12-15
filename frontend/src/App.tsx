@@ -105,6 +105,7 @@ export default function App() {
   // Modals
   const [showLicense, setShowLicense] = useState(false);
   const [showMCP, setShowMCP] = useState(false);
+  const [showAdvancedExport, setShowAdvancedExport] = useState(false);
   const [feedbackModal, setFeedbackModal] = useState<{
     open: boolean;
     category: "setup" | "bug" | "feature" | "other";
@@ -1184,293 +1185,320 @@ export default function App() {
 
           {rightTab === "clips" ? (
             <div className="flex min-h-0 flex-1 flex-col">
-              {/* Export Settings */}
+              {/* Export Settings — 1-click Clipper Workflows + Collapsible Advanced */}
               <div className="space-y-3 border-b border-white/8 p-3.5 text-xs">
                 {/* 1-Click Clipper Workflow Presets */}
-                <div>
-                  <span className="text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
-                    Quick Clipper Setup
-                  </span>
-                  <div className="mt-1.5 grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPreset("mp4");
-                        setAspectRatio("original");
-                        setExportMode("fast_cut");
-                      }}
-                      className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
-                        preset === "mp4" && aspectRatio === "original"
-                          ? "border-indigo-400/60 bg-indigo-500/20 text-indigo-200"
-                          : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
-                      }`}
-                    >
-                      Quick Clip (Free)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPreset("mp4");
-                        setAspectRatio("9:16");
-                        setReframeStyle("crop");
-                        setExportMode("precise_cut");
-                      }}
-                      className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
-                        preset === "mp4" && aspectRatio === "9:16" && reframeStyle !== "split_lr"
-                          ? "border-indigo-400/60 bg-indigo-500/20 text-indigo-200"
-                          : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
-                      }`}
-                    >
-                      Reels / TikTok 9:16
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPreset("mp4");
-                        setAspectRatio("9:16");
-                        setReframeStyle("split_lr");
-                        setExportMode("precise_cut");
-                      }}
-                      className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
-                        preset === "mp4" && aspectRatio === "9:16" && reframeStyle === "split_lr"
-                          ? "border-amber-400/60 bg-amber-500/15 text-amber-200"
-                          : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
-                      }`}
-                    >
-                      Podcast Split L/R
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPreset("discord_10mb");
-                        setAspectRatio("original");
-                        setExportMode("precise_cut");
-                      }}
-                      className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
-                        preset === "discord_10mb"
-                          ? "border-indigo-400/60 bg-indigo-500/20 text-indigo-200"
-                          : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
-                      }`}
-                    >
-                      Discord &lt;10MB
-                    </button>
-                  </div>
-                </div>
-
-                {/* Export Preset */}
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium text-zinc-400">Format Preset</span>
-                  <select
-                    value={preset}
-                    onChange={(e) => setPreset(e.target.value as any)}
-                    className="rounded-md border border-white/10 bg-[#0A0C12] px-2 py-1 text-xs text-white"
-                  >
-                    <option value="mp4">MP4 Video (H.264)</option>
-                    <option value="audio_mp3">Audio Only (320k MP3)</option>
-                    <option value="discord_10mb">Discord Auto-Fit (&lt;10MB) ★</option>
-                    <option value="gif">Animated GIF (15fps) ★</option>
-                    <option value="editing_prores">ProRes 422 LT (.mov) ★</option>
-                  </select>
-                </div>
-
-                {preset === "mp4" && (
-                  <div>
-                    <label className="text-[11px] font-medium text-zinc-400">Cut Engine</label>
-                    <div className="mt-1 grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setExportMode("fast_cut")}
-                        className={`flex items-center justify-center gap-1 rounded-lg border py-1.5 font-medium ${
-                          exportMode === "fast_cut"
-                            ? "border-indigo-400/60 bg-indigo-500/20 text-indigo-200"
-                            : "border-white/10 bg-white/5 text-zinc-400"
-                        }`}
-                      >
-                        <Zap className="h-3 w-3" /> Fast Cut
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setExportMode("precise_cut")}
-                        className={`flex items-center justify-center gap-1 rounded-lg border py-1.5 font-medium ${
-                          exportMode === "precise_cut"
-                            ? "border-indigo-400/60 bg-indigo-500/20 text-indigo-200"
-                            : "border-white/10 bg-white/5 text-zinc-400"
-                        }`}
-                      >
-                        <Film className="h-3 w-3" /> Precise Cut
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {preset !== "audio_mp3" && (
-                  <div className="space-y-1.5">
-                    <label className="flex items-center justify-between text-[11px] font-medium text-zinc-400">
-                      <span>Aspect Ratio</span>
-                      {!effectiveLicense.isPro && <span className="text-[10px] text-amber-400">9:16 / 1:1 = Pro</span>}
-                    </label>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {(["original", "9:16", "1:1"] as const).map((ar) => (
-                        <button
-                          key={ar}
-                          type="button"
-                          onClick={() => {
-                            setAspectRatio(ar);
-                            if (ar !== "original") setExportMode("precise_cut");
-                          }}
-                          className={`rounded-lg border py-1.5 font-medium capitalize ${
-                            aspectRatio === ar
-                              ? "border-indigo-400/60 bg-indigo-500/20 text-indigo-200"
-                              : "border-white/10 bg-white/5 text-zinc-400"
-                          }`}
-                        >
-                          {ar}
-                        </button>
-                      ))}
-                    </div>
-
-                    {aspectRatio !== "original" && (
-                      <div className="space-y-1.5 pt-0.5">
-                        <div className="grid grid-cols-3 gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setReframeStyle("crop")}
-                            className={`rounded-md border py-1 text-[11px] font-medium ${
-                              reframeStyle === "crop"
-                                ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
-                                : "border-white/8 bg-white/5 text-zinc-400"
-                            }`}
-                          >
-                            Crop Focus
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setReframeStyle("blur_bg")}
-                            className={`rounded-md border py-1 text-[11px] font-medium ${
-                              reframeStyle === "blur_bg"
-                                ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
-                                : "border-white/8 bg-white/5 text-zinc-400"
-                            }`}
-                          >
-                            Blur BG
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setReframeStyle("split_lr")}
-                            title="Stack left half on top and right half on bottom (great for 2-person podcasts)"
-                            className={`rounded-md border py-1 text-[11px] font-medium ${
-                              reframeStyle === "split_lr"
-                                ? "border-amber-400/50 bg-amber-500/15 text-amber-200"
-                                : "border-white/8 bg-white/5 text-zinc-400"
-                            }`}
-                          >
-                            Split L/R
-                          </button>
-                        </div>
-
-                        {reframeStyle === "crop" && (
-                          <div className="flex items-center justify-between gap-1.5 rounded-md border border-white/8 bg-[#0A0C12] px-2 py-1">
-                            <span className="text-[10px] text-zinc-400">Frame</span>
-                            <div className="flex items-center gap-1">
-                              {[
-                                { label: "Left", val: -1 },
-                                { label: "Center", val: 0 },
-                                { label: "Right", val: 1 },
-                              ].map((pos) => (
-                                <button
-                                  key={pos.label}
-                                  type="button"
-                                  onClick={() => setCropOffset(pos.val)}
-                                  className={`rounded px-2 py-0.5 text-[10px] font-medium ${
-                                    Math.abs(cropOffset - pos.val) < 0.15
-                                      ? "bg-indigo-500/30 text-indigo-200"
-                                      : "text-zinc-400 hover:bg-white/8 hover:text-white"
-                                  }`}
-                                >
-                                  {pos.label}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Captions Controls */}
-                {source && preset !== "audio_mp3" && (
-                  <div className="rounded-lg border border-white/8 bg-[#0A0C12] p-2.5 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-300">
-                        <Subtitles className="h-3.5 w-3.5 text-indigo-400" />
-                        Captions {captionCues.length > 0 ? `(${captionCues.length} cues)` : ""}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={handleLoadCaptions}
-                        disabled={loadingCaptions}
-                        className="text-[11px] font-medium text-indigo-400 hover:text-indigo-300 disabled:opacity-50"
-                      >
-                        {loadingCaptions
-                          ? "Loading..."
-                          : source.sourceType === "remote"
-                            ? "Fetch Subs"
-                            : "Import .SRT"}
-                      </button>
-                    </div>
-                    {captionCues.length > 0 && (
-                      <div className="flex items-center gap-3 text-[11px] text-zinc-300">
-                        <label className="flex items-center gap-1.5 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={burnCaptions}
-                            onChange={(e) => setBurnCaptions(e.target.checked)}
-                          />
-                          Burn-in
-                        </label>
-                        <label className="flex items-center gap-1.5 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={exportSrt}
-                            onChange={(e) => setExportSrt(e.target.checked)}
-                          />
-                          Save .SRT
-                        </label>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {source?.sourceType === "remote" && (
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-medium text-zinc-400">Max Quality</span>
-                    <select
-                      value={quality}
-                      onChange={(e) => setQuality(e.target.value)}
-                      className="rounded-md border border-white/10 bg-[#0A0C12] px-2 py-1 text-xs text-white"
-                    >
-                      <option value="2160">4K (2160p)</option>
-                      <option value="1080">1080p HD</option>
-                      <option value="720">720p</option>
-                    </select>
-                  </div>
-                )}
-
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-[11px] text-zinc-500" title={outputDir}>
-                    Save to: {outputDir.split(/[\\/]/).slice(-2).join("/")}
-                  </span>
+                <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
-                    onClick={async () => {
-                      const picked = await CutClip.PickOutputDir();
-                      if (picked) setOutputDir(picked);
+                    onClick={() => {
+                      setPreset("mp4");
+                      setAspectRatio("original");
+                      setExportMode("fast_cut");
                     }}
-                    className="shrink-0 text-[11px] font-medium text-indigo-400 hover:text-indigo-300"
+                    className={`flex flex-col items-start rounded-xl border px-2.5 py-2 text-left transition ${
+                      preset === "mp4" && aspectRatio === "original"
+                        ? "border-indigo-400/70 bg-indigo-500/20 text-white"
+                        : "border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/8"
+                    }`}
                   >
-                    Change
+                    <span className="text-[11px] font-semibold">Quick Clip</span>
+                    <span className="text-[10px] text-zinc-400">Original MP4 • Free</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreset("mp4");
+                      setAspectRatio("9:16");
+                      if (reframeStyle === "split_lr") setReframeStyle("crop");
+                      setExportMode("precise_cut");
+                    }}
+                    className={`flex flex-col items-start rounded-xl border px-2.5 py-2 text-left transition ${
+                      preset === "mp4" && aspectRatio === "9:16" && reframeStyle !== "split_lr"
+                        ? "border-indigo-400/70 bg-indigo-500/20 text-white"
+                        : "border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/8"
+                    }`}
+                  >
+                    <span className="text-[11px] font-semibold">Reels / TikTok</span>
+                    <span className="text-[10px] text-indigo-300/80">9:16 Vertical • Pro</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreset("mp4");
+                      setAspectRatio("9:16");
+                      setReframeStyle("split_lr");
+                      setExportMode("precise_cut");
+                    }}
+                    className={`flex flex-col items-start rounded-xl border px-2.5 py-2 text-left transition ${
+                      preset === "mp4" && aspectRatio === "9:16" && reframeStyle === "split_lr"
+                        ? "border-amber-400/70 bg-amber-500/15 text-white"
+                        : "border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/8"
+                    }`}
+                  >
+                    <span className="text-[11px] font-semibold">Podcast Split</span>
+                    <span className="text-[10px] text-amber-300/80">L/R → Top/Bot • Pro</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreset("discord_10mb");
+                      setAspectRatio("original");
+                      setExportMode("precise_cut");
+                    }}
+                    className={`flex flex-col items-start rounded-xl border px-2.5 py-2 text-left transition ${
+                      preset === "discord_10mb"
+                        ? "border-indigo-400/70 bg-indigo-500/20 text-white"
+                        : "border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/8"
+                    }`}
+                  >
+                    <span className="text-[11px] font-semibold">Discord &lt;10MB</span>
+                    <span className="text-[10px] text-zinc-400">Auto-Fit MP4 • Pro</span>
+                  </button>
+                </div>
+
+                {/* Contextual Vertical Framing Controls (only when 9:16 / 1:1 active) */}
+                {preset !== "audio_mp3" && aspectRatio !== "original" && (
+                  <div className="space-y-1.5 rounded-xl border border-white/8 bg-[#0A0C12] p-2">
+                    <div className="grid grid-cols-3 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setReframeStyle("crop")}
+                        className={`rounded-lg py-1 text-[11px] font-medium transition ${
+                          reframeStyle === "crop"
+                            ? "bg-indigo-500/25 text-indigo-200 ring-1 ring-indigo-400/50"
+                            : "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+                        }`}
+                      >
+                        Crop Focus
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setReframeStyle("blur_bg")}
+                        className={`rounded-lg py-1 text-[11px] font-medium transition ${
+                          reframeStyle === "blur_bg"
+                            ? "bg-indigo-500/25 text-indigo-200 ring-1 ring-indigo-400/50"
+                            : "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+                        }`}
+                      >
+                        Blur BG
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setReframeStyle("split_lr")}
+                        title="Stack left half on top and right half on bottom"
+                        className={`rounded-lg py-1 text-[11px] font-medium transition ${
+                          reframeStyle === "split_lr"
+                            ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/50"
+                            : "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+                        }`}
+                      >
+                        Split L/R
+                      </button>
+                    </div>
+
+                    {reframeStyle === "crop" && (
+                      <div className="flex items-center justify-between gap-1.5 px-1 pt-0.5">
+                        <span className="text-[10px] text-zinc-400">Drag video or snap:</span>
+                        <div className="flex items-center gap-1">
+                          {[
+                            { label: "Left", val: -1 },
+                            { label: "Center", val: 0 },
+                            { label: "Right", val: 1 },
+                          ].map((pos) => (
+                            <button
+                              key={pos.label}
+                              type="button"
+                              onClick={() => setCropOffset(pos.val)}
+                              className={`rounded px-2 py-0.5 text-[10px] font-medium ${
+                                Math.abs(cropOffset - pos.val) < 0.15
+                                  ? "bg-indigo-500/30 text-indigo-200"
+                                  : "text-zinc-400 hover:bg-white/8 hover:text-white"
+                              }`}
+                            >
+                              {pos.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* 1-Click Auto-Captions Toggle */}
+                {source && preset !== "audio_mp3" && (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={loadingCaptions}
+                      onClick={() => {
+                        if (captionCues.length === 0) {
+                          handleLoadCaptions();
+                        } else {
+                          setBurnCaptions((prev) => !prev);
+                        }
+                      }}
+                      className={`flex flex-1 items-center justify-between rounded-xl border px-3 py-2 text-[11px] font-medium transition ${
+                        burnCaptions && captionCues.length > 0
+                          ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
+                          : "border-white/10 bg-[#0A0C12] text-zinc-300 hover:bg-white/8"
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        {loadingCaptions ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
+                        ) : (
+                          <Subtitles className="h-3.5 w-3.5 text-indigo-400" />
+                        )}
+                        {loadingCaptions
+                          ? "Fetching Captions..."
+                          : captionCues.length > 0
+                            ? burnCaptions
+                              ? `Captions ON (${captionCues.length})`
+                              : `Captions OFF (${captionCues.length})`
+                            : source.sourceType === "remote"
+                              ? "Auto-Captions (1-Click)"
+                              : "Import .SRT Captions"}
+                      </span>
+                      <span className="text-[10px] opacity-75">
+                        {captionCues.length > 0 ? (burnCaptions ? "Burn-in" : "Paused") : "Pro"}
+                      </span>
+                    </button>
+
+                    {captionCues.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setExportSrt((prev) => !prev)}
+                        title="Also save an .SRT subtitle file alongside the exported clip"
+                        className={`shrink-0 rounded-xl border px-2.5 py-2 text-[10px] font-semibold transition ${
+                          exportSrt
+                            ? "border-indigo-400/60 bg-indigo-500/20 text-indigo-200"
+                            : "border-white/10 bg-[#0A0C12] text-zinc-400 hover:text-zinc-200"
+                        }`}
+                      >
+                        +.SRT
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Collapsible Advanced Settings (keeps sidebar clean by default) */}
+                <div className="pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvancedExport((v) => !v)}
+                    className="flex w-full items-center justify-between text-[11px] text-zinc-400 hover:text-zinc-200"
+                  >
+                    <span>
+                      {showAdvancedExport ? "▾ Hide" : "▸ More options"} ({preset.toUpperCase()} • {quality}p •{" "}
+                      {outputDir.split(/[\\/]/).slice(-1)[0] || "CutClip"})
+                    </span>
+                  </button>
+
+                  {showAdvancedExport && (
+                    <div className="mt-2.5 space-y-2.5 rounded-xl border border-white/8 bg-[#0A0C12] p-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-zinc-400">Format</span>
+                        <select
+                          value={preset}
+                          onChange={(e) => setPreset(e.target.value as any)}
+                          className="rounded-md border border-white/10 bg-[#121621] px-2 py-1 text-[11px] text-white"
+                        >
+                          <option value="mp4">MP4 Video (H.264)</option>
+                          <option value="audio_mp3">Audio Only (320k MP3)</option>
+                          <option value="discord_10mb">Discord Auto-Fit (&lt;10MB) ★</option>
+                          <option value="gif">Animated GIF (15fps) ★</option>
+                          <option value="editing_prores">ProRes 422 LT (.mov) ★</option>
+                        </select>
+                      </div>
+
+                      {preset !== "audio_mp3" && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-zinc-400">Aspect</span>
+                          <div className="flex items-center gap-1">
+                            {(["original", "9:16", "1:1"] as const).map((ar) => (
+                              <button
+                                key={ar}
+                                type="button"
+                                onClick={() => {
+                                  setAspectRatio(ar);
+                                  if (ar !== "original") setExportMode("precise_cut");
+                                }}
+                                className={`rounded px-2 py-0.5 text-[10px] font-medium capitalize ${
+                                  aspectRatio === ar
+                                    ? "bg-indigo-500/30 text-indigo-200"
+                                    : "bg-white/5 text-zinc-400 hover:text-white"
+                                }`}
+                              >
+                                {ar}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {preset === "mp4" && aspectRatio === "original" && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-zinc-400">Engine</span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setExportMode("fast_cut")}
+                              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-medium ${
+                                exportMode === "fast_cut"
+                                  ? "bg-indigo-500/30 text-indigo-200"
+                                  : "bg-white/5 text-zinc-400"
+                              }`}
+                            >
+                              <Zap className="h-2.5 w-2.5" /> Fast
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setExportMode("precise_cut")}
+                              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-medium ${
+                                exportMode === "precise_cut"
+                                  ? "bg-indigo-500/30 text-indigo-200"
+                                  : "bg-white/5 text-zinc-400"
+                              }`}
+                            >
+                              <Film className="h-2.5 w-2.5" /> Precise
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {source?.sourceType === "remote" && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-zinc-400">Quality</span>
+                          <select
+                            value={quality}
+                            onChange={(e) => setQuality(e.target.value)}
+                            className="rounded-md border border-white/10 bg-[#121621] px-2 py-1 text-[11px] text-white"
+                          >
+                            <option value="2160">4K (2160p)</option>
+                            <option value="1080">1080p HD</option>
+                            <option value="720">720p</option>
+                          </select>
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <span className="truncate text-[10px] text-zinc-500" title={outputDir}>
+                          Folder: {outputDir.split(/[\\/]/).slice(-2).join("/")}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const picked = await CutClip.PickOutputDir();
+                            if (picked) setOutputDir(picked);
+                          }}
+                          className="shrink-0 text-[10px] font-medium text-indigo-400 hover:text-indigo-300"
+                        >
+                          Change
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 

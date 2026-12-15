@@ -34,6 +34,15 @@ export interface EnqueueRequest {
     "clips": queue$0.ClipSpec[] | null;
 }
 
+export interface HighlightRequest {
+    "sourceType": string;
+    "mediaId": string;
+    "duration": number;
+    "heatmap": ytdlp$0.HeatmapPoint[] | null;
+    "chapters": ytdlp$0.Chapter[] | null;
+    "maxResults": number;
+}
+
 export interface LoadedSource {
     /**
      * "local" or "remote"
@@ -62,4 +71,16 @@ export interface LoadedSource {
     "chapters": ytdlp$0.Chapter[] | null;
     "heatmap": ytdlp$0.HeatmapPoint[] | null;
     "captionLangs": string[] | null;
+}
+
+export interface MCPSetupInfo {
+    "binaryPath": string;
+    "ipcActive": boolean;
+    "claudeCodeCmd": string;
+    "jsonConfigSnippet": string;
+}
+
+export interface MCPTimelinePush {
+    "source": LoadedSource;
+    "clips": queue$0.ClipSpec[] | null;
 }

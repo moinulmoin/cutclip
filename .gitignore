@@ -1,5 +1,6 @@
 # Wails v3 & Go build artifacts
 bin/
+.task/
 *.dmg
 *.exe
 *.msi

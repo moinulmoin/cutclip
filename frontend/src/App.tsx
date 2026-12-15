@@ -3,10 +3,12 @@ import Hls from "hls.js";
 import { Events } from "@wailsio/runtime";
 import {
   AlertCircle,
+  Bot,
   CheckCircle2,
   Clock,
   Crown,
   Film,
+  Flame,
   FolderOpen,
   Link2,
   Loader2,
@@ -19,15 +21,19 @@ import {
   SkipBack,
   SkipForward,
   Sparkles,
+  Subtitles,
   Trash2,
+  Wand2,
   XCircle,
   Zap,
 } from "lucide-react";
 
 import * as CutClip from "../bindings/github.com/moinulmoin/cutclip/cutclipservice.js";
 import * as AppEvents from "../bindings/events/index.js";
-import type { BootstrapState, LoadedSource } from "../bindings/github.com/moinulmoin/cutclip/models.js";
+import type { BootstrapState, LoadedSource, MCPTimelinePush } from "../bindings/github.com/moinulmoin/cutclip/models.js";
+import type { Cue } from "../bindings/github.com/moinulmoin/cutclip/internal/core/captions/models.js";
 import type { Progress as EngineProgress } from "../bindings/github.com/moinulmoin/cutclip/internal/core/engine/models.js";
+import type { Candidate as HighlightCandidate } from "../bindings/github.com/moinulmoin/cutclip/internal/core/highlights/models.js";
 import type { Status as LicenseStatus } from "../bindings/github.com/moinulmoin/cutclip/internal/core/license/models.js";
 import type { ExportJob } from "../bindings/github.com/moinulmoin/cutclip/internal/core/queue/models.js";
 import type { CooldownState } from "../bindings/github.com/moinulmoin/cutclip/internal/core/ytdlp/models.js";
@@ -36,6 +42,7 @@ import { EngineSetupView } from "./components/EngineSetupView";
 import { Timeline, type StagedClipRange } from "./components/Timeline";
 import { LicenseModal } from "./components/LicenseModal";
 import { FeedbackModal } from "./components/FeedbackModal";
+import { MCPModal } from "./components/MCPModal";
 import { clamp, formatDurationCompact, formatTimecode } from "./lib/time";
 
 export default function App() {
@@ -59,13 +66,23 @@ export default function App() {
   const [peaks, setPeaks] = useState<number[]>([]);
   const [thumbnails, setThumbnails] = useState<string[]>([]);
 
+  // Phase 2: Highlights, Captions, Reframe styles & Presets
+  const [highlights, setHighlights] = useState<HighlightCandidate[]>([]);
+  const [detectingHighlights, setDetectingHighlights] = useState(false);
+  const [captionCues, setCaptionCues] = useState<Cue[]>([]);
+  const [loadingCaptions, setLoadingCaptions] = useState(false);
+  const [burnCaptions, setBurnCaptions] = useState(false);
+  const [exportSrt, setExportSrt] = useState(false);
+
   // Clip staging & export settings
   const [clips, setClips] = useState<StagedClipRange[]>([]);
   const [exportMode, setExportMode] = useState<"fast_cut" | "precise_cut">("fast_cut");
   const [aspectRatio, setAspectRatio] = useState<"original" | "9:16" | "1:1">("original");
+  const [reframeStyle, setReframeStyle] = useState<"crop" | "blur_bg">("crop");
+  const [preset, setPreset] = useState<"mp4" | "discord_10mb" | "gif" | "audio_mp3" | "editing_prores">("mp4");
   const [quality, setQuality] = useState("1080");
   const [outputDir, setOutputDir] = useState("");
-  const [rightTab, setRightTab] = useState<"clips" | "queue">("clips");
+  const [rightTab, setRightTab] = useState<"clips" | "highlights" | "queue">("clips");
   const [jobs, setJobs] = useState<ExportJob[]>([]);
   const [licenseStatus, setLicenseStatus] = useState<LicenseStatus | null>(null);
   const [cooldown, setCooldown] = useState<CooldownState | null>(null);
@@ -73,9 +90,11 @@ export default function App() {
 
   // Track whether newer live events arrived while GetBootstrapState() was in flight
   const liveFlags = useRef({ jobs: false, license: false, cooldown: false });
+  const sourceVersionRef = useRef(0);
 
   // Modals
   const [showLicense, setShowLicense] = useState(false);
+  const [showMCP, setShowMCP] = useState(false);
   const [feedbackModal, setFeedbackModal] = useState<{
     open: boolean;
     category: "setup" | "bug" | "feature" | "other";
@@ -111,6 +130,38 @@ export default function App() {
         setLicenseStatus(ev.data as LicenseStatus);
       }
     });
+    const offMcpPush = Events.On(AppEvents.McpTimelineClips, (ev) => {
+      const payload = ev.data as MCPTimelinePush | undefined;
+      if (!payload?.source) return;
+      sourceVersionRef.current += 1;
+      setSource(payload.source);
+      setSourceError(null);
+      setHighlights([]);
+      setDetectingHighlights(false);
+      setLoadingCaptions(false);
+      const firstCues = (payload.clips || []).find((c) => c.captionCues && c.captionCues.length > 0)?.captionCues || [];
+      setCaptionCues(firstCues);
+      const mapped: StagedClipRange[] = (payload.clips || []).map((c, idx) => ({
+        id: `mcp-${Date.now()}-${idx}`,
+        name: c.name || `AI Clip ${idx + 1}`,
+        startTime: c.startTime,
+        endTime: c.endTime,
+        mode: (c.mode as any) || "precise_cut",
+        aspectRatio: (c.aspectRatio as any) || "original",
+        reframeStyle: (c.reframeStyle as any) || "crop",
+        preset: (c.preset as any) || "mp4",
+        quality: c.quality || "1080",
+        burnCaptions: !!c.burnCaptions,
+        exportSrt: !!c.exportSrt,
+      }));
+      setClips(mapped);
+      if (mapped.length > 0) {
+        setInPoint(mapped[0].startTime);
+        setOutPoint(mapped[0].endTime);
+      }
+      setRightTab("clips");
+      showToast(`AI Agent pushed ${mapped.length} clip${mapped.length === 1 ? "" : "s"} onto your timeline!`);
+    });
 
     CutClip.GetBootstrapState().then((st) => {
       setBootstrap(st);
@@ -125,8 +176,9 @@ export default function App() {
       offQueue();
       offCooldown();
       offLicense();
+      offMcpPush();
     };
-  }, []);
+  }, [showToast]);
 
   // Tick cooldown countdown locally every second when active
   useEffect(() => {
@@ -245,10 +297,25 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [source, currentTime, inPoint, outPoint, togglePlay, seekTo]);
 
+  const handleProGateError = (err: unknown) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes("PRO_REQUIRED:")) {
+      showToast(msg.replace("PRO_REQUIRED:", "").trim());
+      setShowLicense(true);
+    } else {
+      setSourceError(msg);
+    }
+  };
+
   const applyLoadedSource = (loaded: LoadedSource) => {
+    sourceVersionRef.current += 1;
     setSource(loaded);
     setSourceError(null);
     setClips([]);
+    setHighlights([]);
+    setCaptionCues([]);
+    setDetectingHighlights(false);
+    setLoadingCaptions(false);
     setCurrentTime(0);
     setInPoint(0);
     setOutPoint(Math.min(loaded.duration || 15, 30));
@@ -281,6 +348,69 @@ export default function App() {
     }
   };
 
+  const handleDetectHighlights = async () => {
+    if (!source) return;
+    const reqVersion = sourceVersionRef.current;
+    setDetectingHighlights(true);
+    try {
+      const found = await CutClip.DetectHighlights({
+        sourceType: source.sourceType,
+        mediaId: source.mediaId || "",
+        duration: source.duration,
+        heatmap: source.heatmap || [],
+        chapters: source.chapters || [],
+        maxResults: 6,
+      });
+      if (sourceVersionRef.current !== reqVersion) return;
+      setHighlights(found || []);
+      setRightTab("highlights");
+      if (!found || found.length === 0) {
+        showToast("No strong peaks detected — try marking ranges manually or using an AI agent via MCP.");
+      } else {
+        showToast(`Found ${found.length} highlight moments!`);
+      }
+    } catch (err) {
+      if (sourceVersionRef.current !== reqVersion) return;
+      handleProGateError(err);
+    } finally {
+      if (sourceVersionRef.current === reqVersion) {
+        setDetectingHighlights(false);
+      }
+    }
+  };
+
+  const handleLoadCaptions = async () => {
+    if (!source) return;
+    const reqVersion = sourceVersionRef.current;
+    setLoadingCaptions(true);
+    try {
+      if (source.sourceType === "remote") {
+        const tr = await CutClip.FetchRemoteCaptions(source.sourcePath, "en");
+        if (sourceVersionRef.current !== reqVersion) return;
+        if (tr?.cues?.length) {
+          setCaptionCues(tr.cues);
+          setBurnCaptions(true);
+          showToast(`Loaded ${tr.cues.length} caption cues (${tr.language})!`);
+        }
+      } else {
+        const cues = await CutClip.PickSubtitleFile();
+        if (sourceVersionRef.current !== reqVersion) return;
+        if (cues?.length) {
+          setCaptionCues(cues);
+          setBurnCaptions(true);
+          showToast(`Imported ${cues.length} subtitle cues!`);
+        }
+      }
+    } catch (err) {
+      if (sourceVersionRef.current !== reqVersion) return;
+      handleProGateError(err);
+    } finally {
+      if (sourceVersionRef.current === reqVersion) {
+        setLoadingCaptions(false);
+      }
+    }
+  };
+
   const handleAddClip = () => {
     if (!source || outPoint <= inPoint) return;
     const nextNum = clips.length + 1;
@@ -291,11 +421,33 @@ export default function App() {
       endTime: Number(outPoint.toFixed(2)),
       mode: exportMode,
       aspectRatio,
+      reframeStyle,
+      preset,
       quality,
+      burnCaptions: burnCaptions && captionCues.length > 0,
+      exportSrt: exportSrt && captionCues.length > 0,
     };
     setClips((prev) => [...prev, next]);
     setRightTab("clips");
     showToast(`Added ${next.name} (${formatTimecode(next.startTime)} – ${formatTimecode(next.endTime)})`);
+  };
+
+  const handleAddHighlight = (h: HighlightCandidate) => {
+    const next: StagedClipRange = {
+      id: `${Date.now()}-${h.id}`,
+      name: h.suggestedTitle || `Highlight`,
+      startTime: h.startTime,
+      endTime: h.endTime,
+      mode: exportMode,
+      aspectRatio,
+      reframeStyle,
+      preset,
+      quality,
+      burnCaptions: burnCaptions && captionCues.length > 0,
+      exportSrt: exportSrt && captionCues.length > 0,
+    };
+    setClips((prev) => [...prev, next]);
+    showToast(`Added "${next.name}" to Clips`);
   };
 
   const handleExportClips = async () => {
@@ -311,7 +463,11 @@ export default function App() {
               endTime: Number(outPoint.toFixed(2)),
               mode: exportMode,
               aspectRatio,
+              reframeStyle,
+              preset,
               quality,
+              burnCaptions: burnCaptions && captionCues.length > 0,
+              exportSrt: exportSrt && captionCues.length > 0,
             },
           ];
 
@@ -328,19 +484,18 @@ export default function App() {
           endTime: c.endTime,
           mode: c.mode as any,
           aspectRatio: c.aspectRatio as any,
+          reframeStyle: c.reframeStyle as any,
+          preset: c.preset as any,
           quality: c.quality,
+          burnCaptions: c.burnCaptions,
+          exportSrt: c.exportSrt,
+          captionCues: c.burnCaptions || c.exportSrt ? captionCues : [],
         })),
       });
       setRightTab("queue");
       showToast(`Queued ${toExport.length} clip${toExport.length > 1 ? "s" : ""} for export`);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes("PRO_REQUIRED:")) {
-        showToast(msg.replace("PRO_REQUIRED:", "").trim());
-        setShowLicense(true);
-      } else {
-        setSourceError(msg);
-      }
+      handleProGateError(err);
     }
   };
 
@@ -397,7 +552,11 @@ export default function App() {
 
   const effectiveLicense = licenseStatus ?? bootstrap.license;
   const activeJobsCount = jobs.filter(
-    (j) => j.status === "queued" || j.status === "downloading" || j.status === "exporting" || j.status === "paused_cooldown"
+    (j) =>
+      j.status === "queued" ||
+      j.status === "downloading" ||
+      j.status === "exporting" ||
+      j.status === "paused_cooldown"
   ).length;
 
   return (
@@ -449,6 +608,16 @@ export default function App() {
         <div className="no-drag flex items-center gap-2">
           <button
             type="button"
+            onClick={() => setShowMCP(true)}
+            title="Connect Claude Code, Codex, Cursor or Antigravity via MCP"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs font-medium text-zinc-200 hover:bg-white/10"
+          >
+            <Bot className="h-3.5 w-3.5 text-indigo-400" />
+            MCP
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShowLicense(true)}
             className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition ${
               effectiveLicense.isPro
@@ -462,9 +631,7 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() =>
-              setFeedbackModal({ open: true, category: "bug", context: "TopBar", prefill: "" })
-            }
+            onClick={() => setFeedbackModal({ open: true, category: "bug", context: "TopBar", prefill: "" })}
             title="Send Feedback / Report Issue"
             className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
           >
@@ -516,8 +683,8 @@ export default function App() {
               </div>
               <h2 className="mt-4 text-lg font-semibold text-white">Drop into CutClip v2 Studio</h2>
               <p className="mt-1 max-w-md text-xs text-zinc-400">
-                Open a local video file (MP4, MOV, MKV, WebM) or paste any YouTube / web URL above to scrub, mark
-                multiple clips, and export at full hardware speed.
+                Open a local video file (MP4, MOV, MKV, WebM), paste any YouTube / web URL, or connect your AI agent
+                via MCP to auto-find highlights, reframe to 9:16, burn captions, and batch export.
               </p>
               <div className="mt-5 flex items-center gap-3">
                 <button
@@ -528,11 +695,19 @@ export default function App() {
                   <FolderOpen className="h-4 w-4" />
                   Open Local Video
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setShowMCP(true)}
+                  className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-4 py-2 text-xs font-medium text-zinc-200 hover:bg-white/10"
+                >
+                  <Bot className="h-4 w-4 text-indigo-400" />
+                  Connect AI Agent (MCP)
+                </button>
               </div>
             </div>
           ) : (
             <>
-              {/* Source Title & Codec Meta */}
+              {/* Source Title & Action Strip */}
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <h2 className="truncate text-sm font-semibold text-white">{source.title}</h2>
@@ -540,12 +715,29 @@ export default function App() {
                     {source.sourceType === "local"
                       ? `${source.width}×${source.height} • ${source.videoCodec?.toUpperCase() || "VIDEO"} • ${formatDurationCompact(source.duration)}`
                       : `${source.uploader || "Remote Video"} • ${formatDurationCompact(source.duration)}${
-                          source.heatmap?.length ? " • Most Replayed Peaks Loaded" : ""
+                          source.heatmap?.length ? " • Most Replayed Loaded" : ""
                         }`}
                   </p>
                 </div>
-                <div className="tabular-time rounded-lg border border-white/10 bg-[#121621] px-2.5 py-1 text-xs text-amber-300">
-                  {formatTimecode(currentTime)} / {formatTimecode(source.duration)}
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDetectHighlights}
+                    disabled={detectingHighlights}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-200 hover:bg-amber-500/20 disabled:opacity-50"
+                  >
+                    {detectingHighlights ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Wand2 className="h-3.5 w-3.5 text-amber-400" />
+                    )}
+                    Auto-Highlights
+                  </button>
+
+                  <div className="tabular-time rounded-lg border border-white/10 bg-[#121621] px-2.5 py-1 text-xs text-amber-300">
+                    {formatTimecode(currentTime)} / {formatTimecode(source.duration)}
+                  </div>
                 </div>
               </div>
 
@@ -562,23 +754,25 @@ export default function App() {
                     className="max-h-full max-w-full cursor-pointer object-contain"
                   />
                 ) : (
-                  <div className="flex flex-col items-center gap-2 text-center p-6">
+                  <div className="flex flex-col items-center gap-2 p-6 text-center">
                     {source.thumbnail && (
                       <img src={source.thumbnail} alt="" className="max-h-48 rounded-lg opacity-80" />
                     )}
                     <p className="text-xs text-zinc-400">
-                      Remote preview stream unavailable — use timeline & chapters below to mark clip timestamps.
+                      Remote preview stream unavailable — use timeline, chapters & Auto-Highlights below to mark clips.
                     </p>
                   </div>
                 )}
 
-                {/* Visual Crop Overlay Guide */}
+                {/* Visual Crop / Blur-BG Guide */}
                 {aspectRatio !== "original" && (
                   <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                     <div
-                      className={`h-[92%] border-2 border-dashed border-indigo-400/90 bg-indigo-500/5 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)] ${
-                        aspectRatio === "9:16" ? "aspect-[9/16]" : "aspect-square"
-                      }`}
+                      className={`h-[92%] border-2 border-dashed border-indigo-400/90 ${
+                        reframeStyle === "blur_bg"
+                          ? "bg-indigo-500/10"
+                          : "bg-indigo-500/5 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]"
+                      } ${aspectRatio === "9:16" ? "aspect-[9/16]" : "aspect-square"}`}
                     />
                   </div>
                 )}
@@ -633,7 +827,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleAddClip}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/40 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/30"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/40 bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/30"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     Add Clip Range
@@ -665,13 +859,13 @@ export default function App() {
           )}
         </main>
 
-        {/* Right Panel: Clips & Export Queue */}
-        <aside className="flex w-84 shrink-0 flex-col border-l border-white/8 bg-[#0E111A]">
-          <div className="grid grid-cols-2 border-b border-white/8 p-1.5">
+        {/* Right Panel: Clips / Highlights / Queue */}
+        <aside className="flex w-88 shrink-0 flex-col border-l border-white/8 bg-[#0E111A]">
+          <div className="grid grid-cols-3 border-b border-white/8 p-1.5 text-xs">
             <button
               type="button"
               onClick={() => setRightTab("clips")}
-              className={`rounded-lg py-1.5 text-xs font-semibold transition ${
+              className={`rounded-lg py-1.5 font-semibold transition ${
                 rightTab === "clips" ? "bg-white/10 text-white" : "text-zinc-400 hover:text-zinc-200"
               }`}
             >
@@ -679,12 +873,21 @@ export default function App() {
             </button>
             <button
               type="button"
+              onClick={() => setRightTab("highlights")}
+              className={`rounded-lg py-1.5 font-semibold transition ${
+                rightTab === "highlights" ? "bg-white/10 text-amber-300" : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              Peaks ({highlights.length})
+            </button>
+            <button
+              type="button"
               onClick={() => setRightTab("queue")}
-              className={`rounded-lg py-1.5 text-xs font-semibold transition ${
+              className={`rounded-lg py-1.5 font-semibold transition ${
                 rightTab === "queue" ? "bg-white/10 text-white" : "text-zinc-400 hover:text-zinc-200"
               }`}
             >
-              Queue {activeJobsCount > 0 ? `(${activeJobsCount} active)` : `(${jobs.length})`}
+              Queue {activeJobsCount > 0 ? `(${activeJobsCount})` : `(${jobs.length})`}
             </button>
           </div>
 
@@ -692,61 +895,150 @@ export default function App() {
             <div className="flex min-h-0 flex-1 flex-col">
               {/* Export Settings */}
               <div className="space-y-3 border-b border-white/8 p-3.5 text-xs">
-                <div>
-                  <label className="text-[11px] font-medium text-zinc-400">Cut Engine</label>
-                  <div className="mt-1 grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setExportMode("fast_cut")}
-                      className={`flex items-center justify-center gap-1 rounded-lg border py-1.5 font-medium ${
-                        exportMode === "fast_cut"
-                          ? "border-indigo-400/60 bg-indigo-500/20 text-indigo-200"
-                          : "border-white/10 bg-white/5 text-zinc-400"
-                      }`}
-                    >
-                      <Zap className="h-3 w-3" /> Fast Cut
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setExportMode("precise_cut")}
-                      className={`flex items-center justify-center gap-1 rounded-lg border py-1.5 font-medium ${
-                        exportMode === "precise_cut"
-                          ? "border-indigo-400/60 bg-indigo-500/20 text-indigo-200"
-                          : "border-white/10 bg-white/5 text-zinc-400"
-                      }`}
-                    >
-                      <Film className="h-3 w-3" /> Precise Cut
-                    </button>
-                  </div>
+                {/* Export Preset */}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-zinc-400">Format Preset</span>
+                  <select
+                    value={preset}
+                    onChange={(e) => setPreset(e.target.value as any)}
+                    className="rounded-md border border-white/10 bg-[#0A0C12] px-2 py-1 text-xs text-white"
+                  >
+                    <option value="mp4">MP4 Video (H.264)</option>
+                    <option value="audio_mp3">Audio Only (320k MP3)</option>
+                    <option value="discord_10mb">Discord Auto-Fit (&lt;10MB) ★</option>
+                    <option value="gif">Animated GIF (15fps) ★</option>
+                    <option value="editing_prores">ProRes 422 LT (.mov) ★</option>
+                  </select>
                 </div>
 
-                <div>
-                  <label className="flex items-center justify-between text-[11px] font-medium text-zinc-400">
-                    <span>Aspect Ratio</span>
-                    {!effectiveLicense.isPro && (
-                      <span className="text-[10px] text-amber-400">9:16 / 1:1 = Pro</span>
-                    )}
-                  </label>
-                  <div className="mt-1 grid grid-cols-3 gap-1.5">
-                    {(["original", "9:16", "1:1"] as const).map((ar) => (
+                {preset === "mp4" && (
+                  <div>
+                    <label className="text-[11px] font-medium text-zinc-400">Cut Engine</label>
+                    <div className="mt-1 grid grid-cols-2 gap-1.5">
                       <button
-                        key={ar}
                         type="button"
-                        onClick={() => {
-                          setAspectRatio(ar);
-                          if (ar !== "original") setExportMode("precise_cut");
-                        }}
-                        className={`rounded-lg border py-1.5 font-medium capitalize ${
-                          aspectRatio === ar
+                        onClick={() => setExportMode("fast_cut")}
+                        className={`flex items-center justify-center gap-1 rounded-lg border py-1.5 font-medium ${
+                          exportMode === "fast_cut"
                             ? "border-indigo-400/60 bg-indigo-500/20 text-indigo-200"
                             : "border-white/10 bg-white/5 text-zinc-400"
                         }`}
                       >
-                        {ar}
+                        <Zap className="h-3 w-3" /> Fast Cut
                       </button>
-                    ))}
+                      <button
+                        type="button"
+                        onClick={() => setExportMode("precise_cut")}
+                        className={`flex items-center justify-center gap-1 rounded-lg border py-1.5 font-medium ${
+                          exportMode === "precise_cut"
+                            ? "border-indigo-400/60 bg-indigo-500/20 text-indigo-200"
+                            : "border-white/10 bg-white/5 text-zinc-400"
+                        }`}
+                      >
+                        <Film className="h-3 w-3" /> Precise Cut
+                      </button>
+                    </div>
                   </div>
-                </div>
+                )}
+
+                {preset !== "audio_mp3" && (
+                  <div className="space-y-1.5">
+                    <label className="flex items-center justify-between text-[11px] font-medium text-zinc-400">
+                      <span>Aspect Ratio</span>
+                      {!effectiveLicense.isPro && <span className="text-[10px] text-amber-400">9:16 / 1:1 = Pro</span>}
+                    </label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(["original", "9:16", "1:1"] as const).map((ar) => (
+                        <button
+                          key={ar}
+                          type="button"
+                          onClick={() => {
+                            setAspectRatio(ar);
+                            if (ar !== "original") setExportMode("precise_cut");
+                          }}
+                          className={`rounded-lg border py-1.5 font-medium capitalize ${
+                            aspectRatio === ar
+                              ? "border-indigo-400/60 bg-indigo-500/20 text-indigo-200"
+                              : "border-white/10 bg-white/5 text-zinc-400"
+                          }`}
+                        >
+                          {ar}
+                        </button>
+                      ))}
+                    </div>
+
+                    {aspectRatio !== "original" && (
+                      <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setReframeStyle("crop")}
+                          className={`rounded-md border py-1 text-[11px] font-medium ${
+                            reframeStyle === "crop"
+                              ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
+                              : "border-white/8 bg-white/5 text-zinc-400"
+                          }`}
+                        >
+                          Center Crop
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setReframeStyle("blur_bg")}
+                          className={`rounded-md border py-1 text-[11px] font-medium ${
+                            reframeStyle === "blur_bg"
+                              ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
+                              : "border-white/8 bg-white/5 text-zinc-400"
+                          }`}
+                        >
+                          Blur Background
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Captions Controls */}
+                {source && preset !== "audio_mp3" && (
+                  <div className="rounded-lg border border-white/8 bg-[#0A0C12] p-2.5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-300">
+                        <Subtitles className="h-3.5 w-3.5 text-indigo-400" />
+                        Captions {captionCues.length > 0 ? `(${captionCues.length} cues)` : ""}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleLoadCaptions}
+                        disabled={loadingCaptions}
+                        className="text-[11px] font-medium text-indigo-400 hover:text-indigo-300 disabled:opacity-50"
+                      >
+                        {loadingCaptions
+                          ? "Loading..."
+                          : source.sourceType === "remote"
+                            ? "Fetch Subs"
+                            : "Import .SRT"}
+                      </button>
+                    </div>
+                    {captionCues.length > 0 && (
+                      <div className="flex items-center gap-3 text-[11px] text-zinc-300">
+                        <label className="flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={burnCaptions}
+                            onChange={(e) => setBurnCaptions(e.target.checked)}
+                          />
+                          Burn-in
+                        </label>
+                        <label className="flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={exportSrt}
+                            onChange={(e) => setExportSrt(e.target.checked)}
+                          />
+                          Save .SRT
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {source?.sourceType === "remote" && (
                   <div className="flex items-center justify-between">
@@ -784,9 +1076,9 @@ export default function App() {
               <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
                 {clips.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-white/10 p-4 text-center text-xs text-zinc-500">
-                    Use <strong className="text-zinc-300">I / O</strong> and{" "}
-                    <strong className="text-zinc-300">Add Clip Range</strong> to queue multiple clips, or hit Export
-                    below to cut the current selection directly.
+                    Use <strong className="text-zinc-300">I / O</strong> +{" "}
+                    <strong className="text-zinc-300">Add Clip Range</strong>, click{" "}
+                    <strong className="text-amber-300">Auto-Highlights</strong>, or hit Export below directly.
                   </div>
                 ) : (
                   clips.map((c) => (
@@ -817,7 +1109,13 @@ export default function App() {
                           {formatTimecode(c.startTime)} → {formatTimecode(c.endTime)}
                         </span>
                         <span className="rounded bg-white/8 px-1.5 py-0.5 text-[10px] text-zinc-300">
-                          {c.aspectRatio === "original" ? (c.mode === "fast_cut" ? "Fast" : "Precise") : c.aspectRatio}
+                          {c.preset !== "mp4"
+                            ? c.preset.toUpperCase()
+                            : c.aspectRatio === "original"
+                              ? c.mode === "fast_cut"
+                                ? "Fast"
+                                : "Precise"
+                              : `${c.aspectRatio} ${c.reframeStyle === "blur_bg" ? "Blur" : "Crop"}`}
                         </span>
                       </div>
                     </div>
@@ -836,6 +1134,76 @@ export default function App() {
                   <Sparkles className="h-4 w-4" />
                   Export {clips.length > 0 ? `${clips.length} Clips` : "Current Selection"}
                 </button>
+              </div>
+            </div>
+          ) : rightTab === "highlights" ? (
+            /* Auto-Highlights Tab */
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex items-center justify-between border-b border-white/8 px-3.5 py-2 text-[11px] text-zinc-400">
+                <span>Detected Highlight Peaks</span>
+                {highlights.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      highlights.forEach(handleAddHighlight);
+                      setRightTab("clips");
+                    }}
+                    className="font-semibold text-amber-300 hover:text-amber-200"
+                  >
+                    + Add All
+                  </button>
+                )}
+              </div>
+              <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+                {highlights.length === 0 ? (
+                  <div className="space-y-3 py-8 text-center text-xs text-zinc-500">
+                    <p>Scan YouTube Most Replayed heatmaps, chapters, and audio hype spikes automatically.</p>
+                    <button
+                      type="button"
+                      onClick={handleDetectHighlights}
+                      disabled={!source || detectingHighlights}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500/20 border border-amber-400/40 px-3.5 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/30 disabled:opacity-40"
+                    >
+                      <Wand2 className="h-3.5 w-3.5" />
+                      Scan for Highlights
+                    </button>
+                  </div>
+                ) : (
+                  highlights.map((h) => (
+                    <div
+                      key={h.id}
+                      onClick={() => {
+                        setInPoint(h.startTime);
+                        setOutPoint(h.endTime);
+                        seekTo(h.startTime);
+                      }}
+                      className="cursor-pointer rounded-xl border border-white/8 bg-[#131722] p-3 text-xs transition hover:border-amber-400/40"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="font-semibold text-white">{h.suggestedTitle}</p>
+                        <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                          <Flame className="h-3 w-3" /> {Math.round(h.score)}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-zinc-400">{h.reason}</p>
+                      <div className="mt-2 flex items-center justify-between">
+                        <span className="tabular-time text-[11px] text-zinc-300">
+                          {formatTimecode(h.startTime)} → {formatTimecode(h.endTime)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleAddHighlight(h);
+                          }}
+                          className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/30"
+                        >
+                          + Add
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
           ) : (
@@ -861,9 +1229,7 @@ export default function App() {
                     <div key={job.id} className="rounded-xl border border-white/8 bg-[#131722] p-3 text-xs">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="truncate font-semibold text-white">
-                            {job.clip.name || job.title}
-                          </p>
+                          <p className="truncate font-semibold text-white">{job.clip.name || job.title}</p>
                           <p className="truncate text-[11px] text-zinc-400">
                             {formatTimecode(job.clip.startTime)} – {formatTimecode(job.clip.endTime)} •{" "}
                             {job.sourceType}
@@ -903,6 +1269,7 @@ export default function App() {
                         <div className="mt-2 flex items-center justify-between">
                           <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400">
                             <CheckCircle2 className="h-3.5 w-3.5" /> Saved
+                            {job.srtPath ? " + .SRT" : ""}
                           </span>
                           <button
                             type="button"
@@ -958,6 +1325,14 @@ export default function App() {
             setLicenseStatus(st);
             showToast("License deactivated on this device");
           }}
+        />
+      )}
+
+      {showMCP && (
+        <MCPModal
+          isPro={effectiveLicense.isPro}
+          onClose={() => setShowMCP(false)}
+          onOpenLicense={() => setShowLicense(true)}
         />
       )}
 

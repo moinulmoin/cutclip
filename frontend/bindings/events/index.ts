@@ -24,6 +24,11 @@ export const EngineProgress = "engine:progress";
 export const LicenseUpdated = "license:updated";
 
 /**
+ * Name of the custom event "mcp:timeline_clips".
+ */
+export const McpTimelineClips = "mcp:timeline_clips";
+
+/**
  * Name of the custom event "queue:updated".
  */
 export const QueueUpdated = "queue:updated";

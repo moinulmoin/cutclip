@@ -12,10 +12,16 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as captions$0 from "./internal/core/captions/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as engine$0 from "./internal/core/engine/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as feedback$0 from "./internal/core/feedback/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as highlights$0 from "./internal/core/highlights/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as license$0 from "./internal/core/license/models.js";
@@ -46,8 +52,16 @@ export function DeactivateLicense(): $CancellablePromise<license$0.Status> {
     return $Call.ByID(2141414688);
 }
 
+export function DetectHighlights(req: $models.HighlightRequest): $CancellablePromise<highlights$0.Candidate[] | null> {
+    return $Call.ByID(1195623157, req);
+}
+
 export function EnqueueClips(req: $models.EnqueueRequest): $CancellablePromise<queue$0.ExportJob[] | null> {
     return $Call.ByID(2909859458, req);
+}
+
+export function FetchRemoteCaptions(rawURL: string, lang: string): $CancellablePromise<captions$0.Transcript | null> {
+    return $Call.ByID(3785919936, rawURL, lang);
 }
 
 export function GetBootstrapState(): $CancellablePromise<$models.BootstrapState> {
@@ -60,6 +74,10 @@ export function GetCooldownStatus(): $CancellablePromise<ytdlp$0.CooldownState> 
 
 export function GetLicenseStatus(): $CancellablePromise<license$0.Status> {
     return $Call.ByID(2982570702);
+}
+
+export function GetMCPSetupInfo(): $CancellablePromise<$models.MCPSetupInfo> {
+    return $Call.ByID(2936872600);
 }
 
 export function InstallEngines(): $CancellablePromise<engine$0.Status> {
@@ -80,6 +98,10 @@ export function PickLocalFile(): $CancellablePromise<$models.LoadedSource | null
 
 export function PickOutputDir(): $CancellablePromise<string> {
     return $Call.ByID(3932806710);
+}
+
+export function PickSubtitleFile(): $CancellablePromise<captions$0.Cue[] | null> {
+    return $Call.ByID(2262379276);
 }
 
 export function PreviewFeedbackLogs(): $CancellablePromise<string> {

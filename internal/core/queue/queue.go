@@ -250,7 +250,7 @@ func (m *Manager) runJob(job ExportJob, ctx context.Context, cancel context.Canc
 		})
 	}
 
-	outPath, err := m.exporter.ExportClip(ctx, localSource, job.Title, job.Clip, job.OutputDir, func(pct float64) {
+	res, err := m.exporter.ExportClipWithResult(ctx, localSource, job.Title, job.Clip, job.OutputDir, func(pct float64) {
 		m.updateJob(job.ID, func(j *ExportJob) {
 			if j.SourceType == "remote" {
 				j.Progress = 60 + pct*0.4
@@ -267,7 +267,8 @@ func (m *Manager) runJob(job ExportJob, ctx context.Context, cancel context.Canc
 	m.updateJob(job.ID, func(j *ExportJob) {
 		j.Status = StatusDone
 		j.Progress = 100
-		j.OutputPath = outPath
+		j.OutputPath = res.OutputPath
+		j.SRTPath = res.SRTPath
 		j.Error = ""
 	})
 }

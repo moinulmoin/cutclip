@@ -7,6 +7,9 @@ import type { Events } from "@wailsio/runtime";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import type * as main$0 from "../../../../moinulmoin/cutclip/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import type * as engine$0 from "../../../../moinulmoin/cutclip/internal/core/engine/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -24,6 +27,7 @@ declare module "@wailsio/runtime" {
             "cooldown:updated": ytdlp$0.CooldownState;
             "engine:progress": engine$0.Progress;
             "license:updated": license$0.Status;
+            "mcp:timeline_clips": main$0.MCPTimelinePush;
             "queue:updated": queue$0.ExportJob[] | null;
         }
     }

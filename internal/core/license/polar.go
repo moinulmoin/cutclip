@@ -77,6 +77,16 @@ func (m *Manager) IsPro() bool {
 	return m.Status().IsPro
 }
 
+// Reload re-reads persisted license state from disk so long-lived sibling processes
+// (such as `cutclip --mcp`) immediately observe GUI activations or revocations.
+func (m *Manager) Reload() Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.saved = nil
+	m.load()
+	return m.computeStatusLocked()
+}
+
 // Activate registers a Polar license key on this machine.
 // If the Polar benefit has no activation limit configured (403 on /activate — e.g. historical v1 lifetime keys),
 // falls back cleanly to /validate so existing paying customers are grandfathered seamlessly.

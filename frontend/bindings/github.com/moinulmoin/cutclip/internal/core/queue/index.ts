@@ -4,7 +4,9 @@
 export {
     AspectRatio,
     ExportMode,
-    JobStatus
+    ExportPreset,
+    JobStatus,
+    ReframeStyle
 } from "./models.js";
 
 export type {

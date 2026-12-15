@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,8 +10,11 @@ import (
 	"runtime"
 	"sync"
 
+	"github.com/moinulmoin/cutclip/internal/core/captions"
 	"github.com/moinulmoin/cutclip/internal/core/engine"
 	"github.com/moinulmoin/cutclip/internal/core/feedback"
+	"github.com/moinulmoin/cutclip/internal/core/highlights"
+	"github.com/moinulmoin/cutclip/internal/core/ipc"
 	"github.com/moinulmoin/cutclip/internal/core/license"
 	"github.com/moinulmoin/cutclip/internal/core/logging"
 	"github.com/moinulmoin/cutclip/internal/core/media"
@@ -26,14 +30,14 @@ const (
 )
 
 type BootstrapState struct {
-	AppVersion   string              `json:"appVersion"`
-	OS           string              `json:"os"`
-	Arch         string              `json:"arch"`
-	OutputDir    string              `json:"outputDir"`
-	Engine       engine.Status       `json:"engine"`
-	License      license.Status      `json:"license"`
-	Cooldown     ytdlp.CooldownState `json:"cooldown"`
-	Jobs         []queue.ExportJob   `json:"jobs"`
+	AppVersion string              `json:"appVersion"`
+	OS         string              `json:"os"`
+	Arch       string              `json:"arch"`
+	OutputDir  string              `json:"outputDir"`
+	Engine     engine.Status       `json:"engine"`
+	License    license.Status      `json:"license"`
+	Cooldown   ytdlp.CooldownState `json:"cooldown"`
+	Jobs       []queue.ExportJob   `json:"jobs"`
 }
 
 type LoadedSource struct {
@@ -68,6 +72,27 @@ type EnqueueRequest struct {
 	Clips      []queue.ClipSpec `json:"clips"`
 }
 
+type HighlightRequest struct {
+	SourceType string               `json:"sourceType"`
+	MediaID    string               `json:"mediaId"`
+	Duration   float64              `json:"duration"`
+	Heatmap    []ytdlp.HeatmapPoint `json:"heatmap"`
+	Chapters   []ytdlp.Chapter      `json:"chapters"`
+	MaxResults int                  `json:"maxResults"`
+}
+
+type MCPSetupInfo struct {
+	BinaryPath       string `json:"binaryPath"`
+	IPCActive        bool   `json:"ipcActive"`
+	ClaudeCodeCmd    string `json:"claudeCodeCmd"`
+	JSONConfigSnippet string `json:"jsonConfigSnippet"`
+}
+
+type MCPTimelinePush struct {
+	Source LoadedSource     `json:"source"`
+	Clips  []queue.ClipSpec `json:"clips"`
+}
+
 // CutClipService exposes the pure-Go CutClip v2 core to the Wails v3 React frontend.
 type CutClipService struct {
 	app        *application.App
@@ -75,6 +100,7 @@ type CutClipService struct {
 	logger     *logging.Logger
 	engines    *engine.Manager
 	mediaSrv   *media.Server
+	ipcSrv     *ipc.Server
 	cooldown   *ytdlp.CooldownTracker
 	ytdlpSvc   *ytdlp.Service
 	queueMgr   *queue.Manager
@@ -125,19 +151,29 @@ func NewCutClipService() (*CutClipService, error) {
 		}
 	})
 
-	orgID := os.Getenv("CUTCLIP_POLAR_ORG_ID")
-	if orgID == "" {
-		orgID = PolarOrganizationID
-	}
+	orgID := resolvePolarOrgID()
 	svc.licenseMgr = license.NewManager(dirs.DataDir, orgID, "", logger)
 	svc.feedbackCl = feedback.NewClient("", AppVersion, logger)
+
+	if ipcSrv, ipcErr := ipc.Listen(dirs.DataDir, svc.handleIPC); ipcErr == nil {
+		svc.ipcSrv = ipcSrv
+		logger.Info("ipc", "private per-user IPC server started for cutclip --mcp")
+	} else {
+		logger.Warn("ipc", "failed to start IPC server: %v", ipcErr)
+	}
 
 	return svc, nil
 }
 
+func resolvePolarOrgID() string {
+	if orgID := os.Getenv("CUTCLIP_POLAR_ORG_ID"); orgID != "" {
+		return orgID
+	}
+	return PolarOrganizationID
+}
+
 func (s *CutClipService) bindApp(app *application.App) {
 	s.app = app
-	// Revalidate Polar license in background (max once per 24h, increment_usage: 0)
 	go func() {
 		st := s.licenseMgr.RevalidateIfNeeded(context.Background())
 		if s.app != nil {
@@ -147,6 +183,9 @@ func (s *CutClipService) bindApp(app *application.App) {
 }
 
 func (s *CutClipService) shutdown() {
+	if s.ipcSrv != nil {
+		_ = s.ipcSrv.Close()
+	}
 	if s.queueMgr != nil {
 		s.queueMgr.Stop()
 	}
@@ -155,6 +194,79 @@ func (s *CutClipService) shutdown() {
 	}
 	if s.logger != nil {
 		_ = s.logger.Close()
+	}
+}
+
+// handleIPC bridges commands from `cutclip --mcp` into the running CutClip GUI.
+func (s *CutClipService) handleIPC(ctx context.Context, req ipc.Request) ipc.Response {
+	switch req.Method {
+	case "ping":
+		return ipc.Response{OK: true, Message: "pong"}
+	case "queue_status":
+		return ipc.Response{OK: true, Jobs: s.queueMgr.List()}
+	case "set_timeline_clips":
+		if !s.licenseMgr.IsPro() {
+			return ipc.Response{OK: false, Message: "PRO_REQUIRED: CutClip MCP automation requires CutClip Pro."}
+		}
+		if req.Payload == nil {
+			return ipc.Response{OK: false, Message: "missing payload"}
+		}
+		var loaded *LoadedSource
+		var err error
+		if req.Payload.SourceType == "remote" {
+			loaded, err = s.loadRemoteURLCtx(ctx, req.Payload.Source)
+		} else {
+			loaded, err = s.loadLocalFileCtx(ctx, req.Payload.Source)
+		}
+		if err != nil {
+			return ipc.Response{OK: false, Message: err.Error()}
+		}
+		if ctx.Err() != nil {
+			return ipc.Response{OK: false, Message: "request canceled before timeline update"}
+		}
+		if s.app != nil {
+			s.app.Event.Emit("mcp:timeline_clips", MCPTimelinePush{
+				Source: *loaded,
+				Clips:  req.Payload.Clips,
+			})
+		}
+		return ipc.Response{OK: true, Message: fmt.Sprintf("Loaded %d clips onto CutClip timeline", len(req.Payload.Clips))}
+	case "enqueue_clips":
+		if !s.licenseMgr.IsPro() {
+			return ipc.Response{OK: false, Message: "PRO_REQUIRED: CutClip MCP export requires CutClip Pro."}
+		}
+		if req.Payload == nil {
+			return ipc.Response{OK: false, Message: "missing payload"}
+		}
+		title := filepath.Base(req.Payload.Source)
+		videoID := ""
+		if req.Payload.SourceType == "remote" {
+			info, err := s.ytdlpSvc.Inspect(ctx, req.Payload.Source)
+			if ctx.Err() != nil {
+				return ipc.Response{OK: false, Message: "request canceled before enqueue"}
+			}
+			if err == nil {
+				title = info.Title
+				videoID = info.ID
+			}
+		}
+		if ctx.Err() != nil {
+			return ipc.Response{OK: false, Message: "request canceled before enqueue"}
+		}
+		jobs, err := s.EnqueueClips(EnqueueRequest{
+			SourceType: req.Payload.SourceType,
+			SourcePath: req.Payload.Source,
+			VideoID:    videoID,
+			Title:      title,
+			OutputDir:  req.OutputDir,
+			Clips:      req.Payload.Clips,
+		})
+		if err != nil {
+			return ipc.Response{OK: false, Message: err.Error()}
+		}
+		return ipc.Response{OK: true, Jobs: jobs}
+	default:
+		return ipc.Response{OK: false, Message: "unknown IPC method"}
 	}
 }
 
@@ -209,7 +321,11 @@ func (s *CutClipService) PickLocalFile() (*LoadedSource, error) {
 }
 
 func (s *CutClipService) LoadLocalFile(filePath string) (*LoadedSource, error) {
-	reg, err := s.mediaSrv.Register(context.Background(), filePath)
+	return s.loadLocalFileCtx(context.Background(), filePath)
+}
+
+func (s *CutClipService) loadLocalFileCtx(ctx context.Context, filePath string) (*LoadedSource, error) {
+	reg, err := s.mediaSrv.Register(ctx, filePath)
 	if err != nil {
 		return nil, err
 	}
@@ -240,25 +356,98 @@ func (s *CutClipService) LoadLocalFile(filePath string) (*LoadedSource, error) {
 }
 
 func (s *CutClipService) LoadRemoteURL(rawURL string) (*LoadedSource, error) {
-	info, err := s.ytdlpSvc.Inspect(context.Background(), rawURL)
+	return s.loadRemoteURLCtx(context.Background(), rawURL)
+}
+
+func (s *CutClipService) loadRemoteURLCtx(ctx context.Context, rawURL string) (*LoadedSource, error) {
+	info, err := s.ytdlpSvc.Inspect(ctx, rawURL)
 	if err != nil {
 		return nil, err
 	}
 
 	return &LoadedSource{
-		SourceType:    "remote",
-		SourcePath:    info.URL,
-		VideoID:       info.ID,
-		Title:         info.Title,
-		Uploader:      info.Uploader,
-		Duration:      info.Duration,
-		Thumbnail:     info.Thumbnail,
-		StreamURL:     info.PreviewHLSURL,
-		PlaybackMode:  "hls",
-		Chapters:      info.Chapters,
-		Heatmap:       info.Heatmap,
-		CaptionLangs:  info.CaptionLangs,
+		SourceType:   "remote",
+		SourcePath:   info.URL,
+		VideoID:      info.ID,
+		Title:        info.Title,
+		Uploader:     info.Uploader,
+		Duration:     info.Duration,
+		Thumbnail:    info.Thumbnail,
+		StreamURL:    info.PreviewHLSURL,
+		PlaybackMode: "hls",
+		Chapters:     info.Chapters,
+		Heatmap:      info.Heatmap,
+		CaptionLangs: info.CaptionLangs,
 	}, nil
+}
+
+func (s *CutClipService) DetectHighlights(req HighlightRequest) ([]highlights.Candidate, error) {
+	if !s.licenseMgr.IsPro() {
+		return nil, fmt.Errorf("PRO_REQUIRED: Auto-Highlight discovery requires CutClip Pro.")
+	}
+	var audioPeaks []float64
+	if req.SourceType == "local" && req.MediaID != "" {
+		if item, ok := s.mediaSrv.Lookup(req.MediaID); ok {
+			if p, err := s.mediaSrv.ComputeWaveformPeaks(context.Background(), item, 500); err == nil && p != nil {
+				audioPeaks = p.Peaks
+			}
+		}
+	}
+	return highlights.Detect(req.Duration, req.Heatmap, req.Chapters, audioPeaks, req.MaxResults), nil
+}
+
+func (s *CutClipService) FetchRemoteCaptions(rawURL, lang string) (*captions.Transcript, error) {
+	if !s.licenseMgr.IsPro() {
+		return nil, fmt.Errorf("PRO_REQUIRED: Auto-Captions & SRT export require CutClip Pro.")
+	}
+	return captions.FetchRemoteTranscript(context.Background(), s.engines, s.cooldown, s.dirs.CacheDir, rawURL, lang)
+}
+
+func (s *CutClipService) PickSubtitleFile() ([]captions.Cue, error) {
+	if !s.licenseMgr.IsPro() {
+		return nil, fmt.Errorf("PRO_REQUIRED: Caption burn-in requires CutClip Pro.")
+	}
+	if s.app == nil {
+		return nil, nil
+	}
+	path, err := s.app.Dialog.OpenFile().
+		SetTitle("Import Subtitle File (.srt or .vtt)").
+		AddFilter("Subtitles", "*.srt;*.vtt").
+		PromptForSingleSelection()
+	if err != nil || path == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	cues := captions.ParseSubtitles(string(raw))
+	if len(cues) == 0 {
+		return nil, fmt.Errorf("no valid subtitle cues found in %s", filepath.Base(path))
+	}
+	return cues, nil
+}
+
+func (s *CutClipService) GetMCPSetupInfo() MCPSetupInfo {
+	exePath, _ := os.Executable()
+	if exePath == "" {
+		exePath = "cutclip"
+	}
+	cfgObj := map[string]any{
+		"mcpServers": map[string]any{
+			"cutclip": map[string]any{
+				"command": exePath,
+				"args":    []string{"--mcp"},
+			},
+		},
+	}
+	snippet, _ := json.MarshalIndent(cfgObj, "", "  ")
+	return MCPSetupInfo{
+		BinaryPath:        exePath,
+		IPCActive:         s.ipcSrv != nil,
+		ClaudeCodeCmd:     fmt.Sprintf(`claude mcp add cutclip -- "%s" --mcp`, exePath),
+		JSONConfigSnippet: string(snippet),
+	}
 }
 
 func (s *CutClipService) PickOutputDir() (string, error) {
@@ -281,8 +470,8 @@ func (s *CutClipService) EnqueueClips(req EnqueueRequest) ([]queue.ExportJob, er
 		return nil, fmt.Errorf("add at least one clip range before exporting")
 	}
 
-	// Feature-gated Pro check: unlimited single-clip exports in Original ratio are free;
-	// batch multi-clip exports (2+) and 9:16/1:1 social reframing require CutClip Pro.
+	// Feature-gated Pro check: unlimited single-clip MP4 / MP3 exports in Original ratio are free;
+	// batch multi-clip exports (2+), 9:16/1:1 reframing, Discord/GIF/ProRes presets, and captions require Pro.
 	isPro := s.licenseMgr.IsPro()
 	if !isPro {
 		if len(req.Clips) > 1 {
@@ -291,6 +480,12 @@ func (s *CutClipService) EnqueueClips(req EnqueueRequest) ([]queue.ExportJob, er
 		for _, c := range req.Clips {
 			if c.AspectRatio != "" && c.AspectRatio != queue.AspectOriginal {
 				return nil, fmt.Errorf("PRO_REQUIRED: 9:16 / 1:1 social reframing requires CutClip Pro.")
+			}
+			if c.Preset == queue.PresetDiscord10M || c.Preset == queue.PresetGIF || c.Preset == queue.PresetProRes {
+				return nil, fmt.Errorf("PRO_REQUIRED: %s export preset requires CutClip Pro.", c.Preset)
+			}
+			if c.BurnCaptions || c.ExportSRT {
+				return nil, fmt.Errorf("PRO_REQUIRED: Styled caption burn-in and SRT export require CutClip Pro.")
 			}
 		}
 	}

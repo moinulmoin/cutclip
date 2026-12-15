@@ -9,5 +9,8 @@ export {
 export type {
     BootstrapState,
     EnqueueRequest,
-    LoadedSource
+    HighlightRequest,
+    LoadedSource,
+    MCPSetupInfo,
+    MCPTimelinePush
 } from "./models.js";

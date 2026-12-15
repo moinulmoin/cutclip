@@ -1,27 +1,42 @@
+import { Analytics } from "@/components/analytics";
 import { siteConfig } from "@/lib/site-config";
 import type { Metadata } from "next";
-import { Geist } from "next/font/google";
+import { Inter, Inter_Tight, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
-import { Analytics } from "@/components/analytics";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"]
+const inter = Inter({
+  variable: "--font-inter",
+  subsets: ["latin"],
+  display: "swap",
+});
+
+const interTight = Inter_Tight({
+  variable: "--font-inter-tight",
+  subsets: ["latin"],
+  weight: ["500", "600", "700", "800"],
+  display: "swap",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  variable: "--font-jetbrains-mono",
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  display: "swap",
 });
 
 export const metadata: Metadata = {
   title: {
     default: siteConfig.title,
-    template: `%s | ${siteConfig.name}`
+    template: `%s | ${siteConfig.name}`,
   },
   description: siteConfig.description,
-  keywords: siteConfig.keywords as unknown as string[],
+  keywords: [...siteConfig.keywords],
   authors: [{ name: siteConfig.author }],
   creator: siteConfig.name,
-  publisher: siteConfig.name,
+  publisher: siteConfig.company,
   metadataBase: new URL(siteConfig.url),
   alternates: {
-    canonical: "/"
+    canonical: "/",
   },
   openGraph: {
     title: siteConfig.title,
@@ -30,21 +45,21 @@ export const metadata: Metadata = {
     siteName: siteConfig.name,
     images: [
       {
-        url: "/og-image.png",
-        width: 1200,
-        height: 630,
-        alt: siteConfig.title
-      }
+        url: "/v2/studio-captions-crop.png",
+        width: 1440,
+        height: 900,
+        alt: siteConfig.title,
+      },
     ],
     locale: "en_US",
-    type: "website"
+    type: "website",
   },
   twitter: {
     card: "summary_large_image",
     title: siteConfig.title,
     description: siteConfig.description,
-    images: ["/og-image.png"],
-    creator: siteConfig.twitter
+    images: ["/v2/studio-captions-crop.png"],
+    creator: siteConfig.twitter,
   },
   robots: {
     index: true,
@@ -54,28 +69,30 @@ export const metadata: Metadata = {
       follow: true,
       "max-video-preview": -1,
       "max-image-preview": "large",
-      "max-snippet": -1
-    }
+      "max-snippet": -1,
+    },
   },
   icons: {
     icon: [
-      { url: "/16-mac.png", sizes: "16x16", type: "image/png" },
-      { url: "/32-mac.png", sizes: "32x32", type: "image/png" }
+      { url: "/v2/appicon.png", sizes: "128x128", type: "image/png" },
+      { url: "/32-mac.png", sizes: "32x32", type: "image/png" },
     ],
-    apple: [{ url: "/128-mac.png", sizes: "128x128", type: "image/png" }]
+    apple: [{ url: "/v2/appicon.png", sizes: "180x180", type: "image/png" }],
   },
   manifest: "/manifest.json",
-  category: "productivity"
+  category: "productivity",
 };
 
 export default function RootLayout({
-  children
+  children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body className={`${geistSans.variable} antialiased`}>
+    <html lang="en" className="dark scroll-smooth">
+      <body
+        className={`${inter.variable} ${interTight.variable} ${jetbrainsMono.variable} min-h-screen bg-[#090B10] text-[#F4F5F8] font-sans antialiased selection:bg-[#6366F1]/30 selection:text-white`}
+      >
         {children}
         <Analytics />
       </body>

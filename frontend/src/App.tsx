@@ -109,7 +109,13 @@ export default function App() {
   const [showLicense, setShowLicense] = useState(false);
   const [showMCP, setShowMCP] = useState(false);
   const [showNetwork, setShowNetwork] = useState(false);
-  const [proxyConfig, setProxyConfig] = useState<ProxyConfig>({ enabled: false, proxyUrl: "" });
+  const [proxyConfig, setProxyConfig] = useState<ProxyConfig>({
+    enabled: false,
+    proxyUrl: "",
+    cookiesBrowser: "",
+    cookiesProfile: "",
+    batchDelaySec: 2,
+  });
   const [showAdvancedExport, setShowAdvancedExport] = useState(false);
   const [feedbackModal, setFeedbackModal] = useState<{
     open: boolean;
@@ -771,25 +777,30 @@ export default function App() {
             }`}
           >
             <Crown className="h-3.5 w-3.5" />
-            {effectiveLicense.isPro ? "Pro" : "Upgrade"}
+            {effectiveLicense.isPro ? (effectiveLicense.plan === "team" ? "Team" : "Pro") : "Upgrade"}
           </button>
 
           <button
             type="button"
             onClick={() => setShowNetwork(true)}
             title={
-              proxyConfig.enabled
-                ? `App-Scoped Proxy Active (${proxyConfig.displayUrl || "configured"})`
-                : "App-Scoped Proxy Shield (route only CutClip traffic)"
+              proxyConfig.enabled || proxyConfig.cookiesBrowser
+                ? `Network Shield active (${[
+                    proxyConfig.enabled ? `Proxy ${proxyConfig.displayUrl || "on"}` : "",
+                    proxyConfig.cookiesBrowser ? `Cookies: ${proxyConfig.cookiesBrowser}` : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" • ")})`
+                : "Network Shield (App-Scoped Proxy, Browser Cookies & Batch Pacing)"
             }
             className={`relative rounded-lg border p-1.5 transition ${
-              proxyConfig.enabled
+              proxyConfig.enabled || proxyConfig.cookiesBrowser
                 ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
                 : "border-white/10 bg-white/5 text-zinc-400 hover:bg-white/10 hover:text-white"
             }`}
           >
             <Shield className="h-4 w-4" />
-            {proxyConfig.enabled && (
+            {(proxyConfig.enabled || proxyConfig.cookiesBrowser) && (
               <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-[#0E111A]" />
             )}
           </button>
@@ -807,21 +818,31 @@ export default function App() {
 
       {/* Remote Cooldown / Recovery Banner */}
       {cooldown?.active && (
-        <div className="flex items-center justify-between border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-200">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-200">
           <div className="flex items-center gap-2">
-            <Clock className="h-4 w-4 text-amber-400" />
+            <Clock className="h-4 w-4 shrink-0 text-amber-400" />
             <span>
               <strong>Remote cooldown active ({cooldown.remainingSeconds}s remaining):</strong> {cooldown.reason}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={async () => setCooldown(await CutClip.ResetCooldown())}
-            className="inline-flex items-center gap-1 rounded-md border border-amber-400/40 bg-amber-500/20 px-2.5 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/30"
-          >
-            <RefreshCw className="h-3 w-3" />
-            Resume Now
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowNetwork(true)}
+              className="inline-flex items-center gap-1 rounded-md border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-medium text-emerald-200 hover:bg-emerald-500/25"
+            >
+              <Shield className="h-3 w-3" />
+              Network Shield
+            </button>
+            <button
+              type="button"
+              onClick={async () => setCooldown(await CutClip.ResetCooldown())}
+              className="inline-flex items-center gap-1 rounded-md border border-amber-400/40 bg-amber-500/20 px-2.5 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/30"
+            >
+              <RefreshCw className="h-3 w-3" />
+              Resume Now
+            </button>
+          </div>
         </div>
       )}
 
@@ -830,14 +851,26 @@ export default function App() {
         {/* Left/Center Preview + Timeline Workspace */}
         <main className="flex min-w-0 flex-1 flex-col gap-3 p-4">
           {sourceError && (
-            <div className="flex items-center justify-between rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200">
               <span className="flex items-center gap-2">
-                <AlertCircle className="h-4 w-4 text-red-400" />
+                <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
                 {sourceError}
               </span>
-              <button type="button" onClick={() => setSourceError(null)} className="text-red-300 hover:text-white">
-                Dismiss
-              </button>
+              <div className="flex items-center gap-2">
+                {/429|rate.?limit|bot|cookie|sign.?in|network shield|403/i.test(sourceError) && (
+                  <button
+                    type="button"
+                    onClick={() => setShowNetwork(true)}
+                    className="inline-flex items-center gap-1 rounded-md border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                  >
+                    <Shield className="h-3 w-3" />
+                    Open Network Shield
+                  </button>
+                )}
+                <button type="button" onClick={() => setSourceError(null)} className="text-red-300 hover:text-white">
+                  Dismiss
+                </button>
+              </div>
             </div>
           )}
 
@@ -1862,11 +1895,20 @@ export default function App() {
 
       {showNetwork && (
         <NetworkModal
+          os={bootstrap.os}
           config={proxyConfig}
           onClose={() => setShowNetwork(false)}
           onSaved={(saved) => {
             setProxyConfig(saved);
-            showToast(saved.enabled ? "App-Scoped Proxy Shield enabled!" : "Switched to direct connection");
+            const parts = [
+              saved.enabled ? "Proxy Shield" : "",
+              saved.cookiesBrowser ? `${saved.cookiesBrowser} cookies` : "",
+            ].filter(Boolean);
+            showToast(
+              parts.length > 0
+                ? `Network Shield saved (${parts.join(" + ")})`
+                : "Network Shield updated (direct connection)"
+            );
           }}
         />
       )}

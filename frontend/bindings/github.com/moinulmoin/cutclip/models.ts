@@ -3,6 +3,10 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import { Create as $Create } from "@wailsio/runtime";
+
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as engine$0 from "./internal/core/engine/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -20,7 +24,7 @@ import * as updater$0 from "./internal/core/updater/models.js";
 // @ts-ignore: Unused imports
 import * as ytdlp$0 from "./internal/core/ytdlp/models.js";
 
-export interface BootstrapState {
+export class BootstrapState {
     "appVersion": string;
     "os": string;
     "arch": string;
@@ -28,30 +32,171 @@ export interface BootstrapState {
     "engine": engine$0.Status;
     "license": license$0.Status;
     "cooldown": ytdlp$0.CooldownState;
-    "jobs": queue$0.ExportJob[] | null;
+    "jobs": queue$0.ExportJob[];
     "update"?: updater$0.Info | null;
     "proxy": proxycfg$0.Config;
+
+    /** Creates a new BootstrapState instance. */
+    constructor($$source: Partial<BootstrapState> = {}) {
+        if (!("appVersion" in $$source)) {
+            this["appVersion"] = "";
+        }
+        if (!("os" in $$source)) {
+            this["os"] = "";
+        }
+        if (!("arch" in $$source)) {
+            this["arch"] = "";
+        }
+        if (!("outputDir" in $$source)) {
+            this["outputDir"] = "";
+        }
+        if (!("engine" in $$source)) {
+            this["engine"] = (new engine$0.Status());
+        }
+        if (!("license" in $$source)) {
+            this["license"] = (new license$0.Status());
+        }
+        if (!("cooldown" in $$source)) {
+            this["cooldown"] = (new ytdlp$0.CooldownState());
+        }
+        if (!("jobs" in $$source)) {
+            this["jobs"] = [];
+        }
+        if (!("proxy" in $$source)) {
+            this["proxy"] = (new proxycfg$0.Config());
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new BootstrapState instance from a string or object.
+     */
+    static createFrom($$source: any = {}): BootstrapState {
+        const $$createField4_0 = $$createType0;
+        const $$createField5_0 = $$createType1;
+        const $$createField6_0 = $$createType2;
+        const $$createField7_0 = $$createType4;
+        const $$createField8_0 = $$createType6;
+        const $$createField9_0 = $$createType7;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("engine" in $$parsedSource) {
+            $$parsedSource["engine"] = $$createField4_0($$parsedSource["engine"]);
+        }
+        if ("license" in $$parsedSource) {
+            $$parsedSource["license"] = $$createField5_0($$parsedSource["license"]);
+        }
+        if ("cooldown" in $$parsedSource) {
+            $$parsedSource["cooldown"] = $$createField6_0($$parsedSource["cooldown"]);
+        }
+        if ("jobs" in $$parsedSource) {
+            $$parsedSource["jobs"] = $$createField7_0($$parsedSource["jobs"]);
+        }
+        if ("update" in $$parsedSource) {
+            $$parsedSource["update"] = $$createField8_0($$parsedSource["update"]);
+        }
+        if ("proxy" in $$parsedSource) {
+            $$parsedSource["proxy"] = $$createField9_0($$parsedSource["proxy"]);
+        }
+        return new BootstrapState($$parsedSource as Partial<BootstrapState>);
+    }
 }
 
-export interface EnqueueRequest {
+export class EnqueueRequest {
     "sourceType": string;
     "sourcePath": string;
     "videoId": string;
     "title": string;
     "outputDir": string;
-    "clips": queue$0.ClipSpec[] | null;
+    "clips": queue$0.ClipSpec[];
+
+    /** Creates a new EnqueueRequest instance. */
+    constructor($$source: Partial<EnqueueRequest> = {}) {
+        if (!("sourceType" in $$source)) {
+            this["sourceType"] = "";
+        }
+        if (!("sourcePath" in $$source)) {
+            this["sourcePath"] = "";
+        }
+        if (!("videoId" in $$source)) {
+            this["videoId"] = "";
+        }
+        if (!("title" in $$source)) {
+            this["title"] = "";
+        }
+        if (!("outputDir" in $$source)) {
+            this["outputDir"] = "";
+        }
+        if (!("clips" in $$source)) {
+            this["clips"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new EnqueueRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): EnqueueRequest {
+        const $$createField5_0 = $$createType9;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("clips" in $$parsedSource) {
+            $$parsedSource["clips"] = $$createField5_0($$parsedSource["clips"]);
+        }
+        return new EnqueueRequest($$parsedSource as Partial<EnqueueRequest>);
+    }
 }
 
-export interface HighlightRequest {
+export class HighlightRequest {
     "sourceType": string;
     "mediaId": string;
     "duration": number;
-    "heatmap": ytdlp$0.HeatmapPoint[] | null;
-    "chapters": ytdlp$0.Chapter[] | null;
+    "heatmap": ytdlp$0.HeatmapPoint[];
+    "chapters": ytdlp$0.Chapter[];
     "maxResults": number;
+
+    /** Creates a new HighlightRequest instance. */
+    constructor($$source: Partial<HighlightRequest> = {}) {
+        if (!("sourceType" in $$source)) {
+            this["sourceType"] = "";
+        }
+        if (!("mediaId" in $$source)) {
+            this["mediaId"] = "";
+        }
+        if (!("duration" in $$source)) {
+            this["duration"] = 0;
+        }
+        if (!("heatmap" in $$source)) {
+            this["heatmap"] = [];
+        }
+        if (!("chapters" in $$source)) {
+            this["chapters"] = [];
+        }
+        if (!("maxResults" in $$source)) {
+            this["maxResults"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new HighlightRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): HighlightRequest {
+        const $$createField3_0 = $$createType11;
+        const $$createField4_0 = $$createType13;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("heatmap" in $$parsedSource) {
+            $$parsedSource["heatmap"] = $$createField3_0($$parsedSource["heatmap"]);
+        }
+        if ("chapters" in $$parsedSource) {
+            $$parsedSource["chapters"] = $$createField4_0($$parsedSource["chapters"]);
+        }
+        return new HighlightRequest($$parsedSource as Partial<HighlightRequest>);
+    }
 }
 
-export interface LoadedSource {
+export class LoadedSource {
     /**
      * "local" or "remote"
      */
@@ -76,19 +221,138 @@ export interface LoadedSource {
     "fps"?: number;
     "videoCodec"?: string;
     "audioCodec"?: string;
-    "chapters": ytdlp$0.Chapter[] | null;
-    "heatmap": ytdlp$0.HeatmapPoint[] | null;
-    "captionLangs": string[] | null;
+    "chapters": ytdlp$0.Chapter[];
+    "heatmap": ytdlp$0.HeatmapPoint[];
+    "captionLangs": string[];
+
+    /** Creates a new LoadedSource instance. */
+    constructor($$source: Partial<LoadedSource> = {}) {
+        if (!("sourceType" in $$source)) {
+            this["sourceType"] = "";
+        }
+        if (!("sourcePath" in $$source)) {
+            this["sourcePath"] = "";
+        }
+        if (!("title" in $$source)) {
+            this["title"] = "";
+        }
+        if (!("duration" in $$source)) {
+            this["duration"] = 0;
+        }
+        if (!("chapters" in $$source)) {
+            this["chapters"] = [];
+        }
+        if (!("heatmap" in $$source)) {
+            this["heatmap"] = [];
+        }
+        if (!("captionLangs" in $$source)) {
+            this["captionLangs"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new LoadedSource instance from a string or object.
+     */
+    static createFrom($$source: any = {}): LoadedSource {
+        const $$createField17_0 = $$createType13;
+        const $$createField18_0 = $$createType11;
+        const $$createField19_0 = $$createType14;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("chapters" in $$parsedSource) {
+            $$parsedSource["chapters"] = $$createField17_0($$parsedSource["chapters"]);
+        }
+        if ("heatmap" in $$parsedSource) {
+            $$parsedSource["heatmap"] = $$createField18_0($$parsedSource["heatmap"]);
+        }
+        if ("captionLangs" in $$parsedSource) {
+            $$parsedSource["captionLangs"] = $$createField19_0($$parsedSource["captionLangs"]);
+        }
+        return new LoadedSource($$parsedSource as Partial<LoadedSource>);
+    }
 }
 
-export interface MCPSetupInfo {
+export class MCPSetupInfo {
     "binaryPath": string;
     "ipcActive": boolean;
     "claudeCodeCmd": string;
     "jsonConfigSnippet": string;
+
+    /** Creates a new MCPSetupInfo instance. */
+    constructor($$source: Partial<MCPSetupInfo> = {}) {
+        if (!("binaryPath" in $$source)) {
+            this["binaryPath"] = "";
+        }
+        if (!("ipcActive" in $$source)) {
+            this["ipcActive"] = false;
+        }
+        if (!("claudeCodeCmd" in $$source)) {
+            this["claudeCodeCmd"] = "";
+        }
+        if (!("jsonConfigSnippet" in $$source)) {
+            this["jsonConfigSnippet"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MCPSetupInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MCPSetupInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MCPSetupInfo($$parsedSource as Partial<MCPSetupInfo>);
+    }
 }
 
-export interface MCPTimelinePush {
+export class MCPTimelinePush {
     "source": LoadedSource;
-    "clips": queue$0.ClipSpec[] | null;
+    "clips": queue$0.ClipSpec[];
+
+    /** Creates a new MCPTimelinePush instance. */
+    constructor($$source: Partial<MCPTimelinePush> = {}) {
+        if (!("source" in $$source)) {
+            this["source"] = (new LoadedSource());
+        }
+        if (!("clips" in $$source)) {
+            this["clips"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MCPTimelinePush instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MCPTimelinePush {
+        const $$createField0_0 = $$createType15;
+        const $$createField1_0 = $$createType9;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("source" in $$parsedSource) {
+            $$parsedSource["source"] = $$createField0_0($$parsedSource["source"]);
+        }
+        if ("clips" in $$parsedSource) {
+            $$parsedSource["clips"] = $$createField1_0($$parsedSource["clips"]);
+        }
+        return new MCPTimelinePush($$parsedSource as Partial<MCPTimelinePush>);
+    }
 }
+
+// Private type creation functions
+const $$createType0 = engine$0.Status.createFrom;
+const $$createType1 = license$0.Status.createFrom;
+const $$createType2 = ytdlp$0.CooldownState.createFrom;
+const $$createType3 = queue$0.ExportJob.createFrom;
+const $$createType4 = $Create.Array($$createType3);
+const $$createType5 = updater$0.Info.createFrom;
+const $$createType6 = $Create.Nullable($$createType5);
+const $$createType7 = proxycfg$0.Config.createFrom;
+const $$createType8 = queue$0.ClipSpec.createFrom;
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = ytdlp$0.HeatmapPoint.createFrom;
+const $$createType11 = $Create.Array($$createType10);
+const $$createType12 = ytdlp$0.Chapter.createFrom;
+const $$createType13 = $Create.Array($$createType12);
+const $$createType14 = $Create.Array($Create.Any);
+const $$createType15 = LoadedSource.createFrom;

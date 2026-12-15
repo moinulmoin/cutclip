@@ -3,6 +3,10 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import { Create as $Create } from "@wailsio/runtime";
+
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as captions$0 from "../captions/models.js";
 
 export enum AspectRatio {
@@ -16,7 +20,7 @@ export enum AspectRatio {
     AspectSquare = "1:1",
 };
 
-export interface ClipSpec {
+export class ClipSpec {
     "name": string;
     "startTime": number;
     "endTime": number;
@@ -44,10 +48,46 @@ export interface ClipSpec {
     "quality": string;
     "burnCaptions"?: boolean;
     "exportSrt"?: boolean;
-    "captionCues"?: captions$0.Cue[] | null;
+    "captionCues"?: captions$0.Cue[];
+
+    /** Creates a new ClipSpec instance. */
+    constructor($$source: Partial<ClipSpec> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("startTime" in $$source)) {
+            this["startTime"] = 0;
+        }
+        if (!("endTime" in $$source)) {
+            this["endTime"] = 0;
+        }
+        if (!("mode" in $$source)) {
+            this["mode"] = ExportMode.$zero;
+        }
+        if (!("aspectRatio" in $$source)) {
+            this["aspectRatio"] = AspectRatio.$zero;
+        }
+        if (!("quality" in $$source)) {
+            this["quality"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ClipSpec instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ClipSpec {
+        const $$createField11_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("captionCues" in $$parsedSource) {
+            $$parsedSource["captionCues"] = $$createField11_0($$parsedSource["captionCues"]);
+        }
+        return new ClipSpec($$parsedSource as Partial<ClipSpec>);
+    }
 }
 
-export interface ExportJob {
+export class ExportJob {
     "id": string;
 
     /**
@@ -70,6 +110,54 @@ export interface ExportJob {
     "error"?: string;
     "createdAt": string;
     "updatedAt": string;
+
+    /** Creates a new ExportJob instance. */
+    constructor($$source: Partial<ExportJob> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("sourceType" in $$source)) {
+            this["sourceType"] = "";
+        }
+        if (!("sourcePath" in $$source)) {
+            this["sourcePath"] = "";
+        }
+        if (!("title" in $$source)) {
+            this["title"] = "";
+        }
+        if (!("clip" in $$source)) {
+            this["clip"] = (new ClipSpec());
+        }
+        if (!("outputDir" in $$source)) {
+            this["outputDir"] = "";
+        }
+        if (!("status" in $$source)) {
+            this["status"] = JobStatus.$zero;
+        }
+        if (!("progress" in $$source)) {
+            this["progress"] = 0;
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = "0001-01-01T00:00:00.000Z";
+        }
+        if (!("updatedAt" in $$source)) {
+            this["updatedAt"] = "0001-01-01T00:00:00.000Z";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ExportJob instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ExportJob {
+        const $$createField5_0 = $$createType2;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("clip" in $$parsedSource) {
+            $$parsedSource["clip"] = $$createField5_0($$parsedSource["clip"]);
+        }
+        return new ExportJob($$parsedSource as Partial<ExportJob>);
+    }
 }
 
 export enum ExportMode {
@@ -131,3 +219,8 @@ export enum ReframeStyle {
      */
     ReframeSplitLR = "split_lr",
 };
+
+// Private type creation functions
+const $$createType0 = captions$0.Cue.createFrom;
+const $$createType1 = $Create.Array($$createType0);
+const $$createType2 = ClipSpec.createFrom;

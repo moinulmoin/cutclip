@@ -21,12 +21,22 @@ const (
 	DefaultPolarBaseURL = "https://api.polar.sh/v1/customer-portal/license-keys"
 	OfflineGracePeriod  = 30 * 24 * time.Hour
 	RevalidateInterval  = 24 * time.Hour
+
+	PlanFree = "free"
+	PlanPro  = "pro"
+	PlanTeam = "team"
+
+	PrefixV2Pro  = "CCV2P-"
+	PrefixV2Team = "CCV2T-"
+	PrefixV1     = "CC-"
 )
 
 type Status struct {
 	IsPro           bool      `json:"isPro"`
+	Plan            string    `json:"plan"` // "free", "pro", or "team"
 	LicenseKeyHint  string    `json:"licenseKeyHint,omitempty"`
 	ActivationID    string    `json:"activationId,omitempty"`
+	BenefitID       string    `json:"benefitId,omitempty"`
 	LastValidatedAt time.Time `json:"lastValidatedAt,omitempty"`
 	OfflineGrace    bool      `json:"offlineGrace"`
 	LegacyV1Key     bool      `json:"legacyV1Key"`
@@ -36,20 +46,23 @@ type Status struct {
 type persistedLicense struct {
 	LicenseKey      string    `json:"licenseKey"`
 	ActivationID    string    `json:"activationId,omitempty"`
+	BenefitID       string    `json:"benefitId,omitempty"`
+	Plan            string    `json:"plan,omitempty"`
 	LegacyV1Key     bool      `json:"legacyV1Key,omitempty"`
 	LastValidatedAt time.Time `json:"lastValidatedAt"`
 }
 
 // Manager talks directly to Polar's public Customer Portal License Keys API
-// (zero backend DB required), with 30-day offline grace and v1 lifetime grandfathering.
+// (zero backend DB required), with 30-day offline grace and version-wise v2 benefit enforcement.
 type Manager struct {
-	mu             sync.Mutex
-	orgID          string
-	baseURL        string
-	storePath      string
-	logger         *logging.Logger
-	httpClient     *http.Client
-	saved          *persistedLicense
+	mu                sync.Mutex
+	orgID             string
+	baseURL           string
+	storePath         string
+	logger            *logging.Logger
+	httpClient        *http.Client
+	allowedV2Benefits map[string]string // benefit_id -> PlanPro | PlanTeam
+	saved             *persistedLicense
 }
 
 func NewManager(dataDir, orgID, baseURL string, logger *logging.Logger) *Manager {
@@ -57,14 +70,34 @@ func NewManager(dataDir, orgID, baseURL string, logger *logging.Logger) *Manager
 		baseURL = DefaultPolarBaseURL
 	}
 	m := &Manager{
-		orgID:      strings.TrimSpace(orgID),
-		baseURL:    strings.TrimRight(baseURL, "/"),
-		storePath:  filepath.Join(dataDir, "license.json"),
-		logger:     logger,
-		httpClient: &http.Client{Timeout: 15 * time.Second},
+		orgID:             strings.TrimSpace(orgID),
+		baseURL:           strings.TrimRight(baseURL, "/"),
+		storePath:         filepath.Join(dataDir, "license.json"),
+		logger:            logger,
+		httpClient:        &http.Client{Timeout: 15 * time.Second},
+		allowedV2Benefits: make(map[string]string),
 	}
 	m.load()
 	return m
+}
+
+// SetAllowedV2Benefits enables strict CutClip v2 benefit enforcement so only v2 Pro / Team
+// Polar benefits (e.g. CCV2P- and CCV2T-) unlock CutClip v2, while v1 CC- keys receive a
+// friendly 50% upgrade prompt instead of a generic invalid key error.
+func (m *Manager) SetAllowedV2Benefits(proBenefitID, teamBenefitID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.allowedV2Benefits = make(map[string]string)
+	if id := strings.TrimSpace(proBenefitID); id != "" {
+		m.allowedV2Benefits[id] = PlanPro
+	}
+	if id := strings.TrimSpace(teamBenefitID); id != "" {
+		m.allowedV2Benefits[id] = PlanTeam
+	}
+}
+
+func (m *Manager) enforceV2Locked() bool {
+	return len(m.allowedV2Benefits) > 0
 }
 
 func (m *Manager) Status() Status {
@@ -87,9 +120,28 @@ func (m *Manager) Reload() Status {
 	return m.computeStatusLocked()
 }
 
+// IsLegacyV1Prefix detects legacy CutClip v1 keys (CC-...) while excluding v2 keys (CCV2P-, CCV2T-).
+func IsLegacyV1Prefix(key string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(key))
+	return strings.HasPrefix(upper, PrefixV1)
+}
+
+// InferPlanFromKey returns PlanTeam for CCV2T- keys and PlanPro otherwise.
+func InferPlanFromKey(key string) string {
+	upper := strings.ToUpper(strings.TrimSpace(key))
+	if strings.HasPrefix(upper, PrefixV2Team) {
+		return PlanTeam
+	}
+	return PlanPro
+}
+
+func v1UpgradeError() error {
+	return fmt.Errorf("V1_UPGRADE_REQUIRED: That is a CutClip v1 license key. CutClip v1 stays yours forever — claim your 50%% off upgrade to CutClip v2 Pro ($14.50).")
+}
+
 // Activate registers a Polar license key on this machine.
-// If the Polar benefit has no activation limit configured (403 on /activate — e.g. historical v1 lifetime keys),
-// falls back cleanly to /validate so existing paying customers are grandfathered seamlessly.
+// When v2 benefit IDs are configured, rejects non-v2 benefits (rolling back any activation slot)
+// and surfaces a friendly v1 upgrade prompt for legacy CC- keys.
 func (m *Manager) Activate(ctx context.Context, rawKey string) (Status, error) {
 	key := strings.TrimSpace(rawKey)
 	if key == "" {
@@ -97,6 +149,18 @@ func (m *Manager) Activate(ctx context.Context, rawKey string) (Status, error) {
 	}
 	if m.orgID == "" {
 		return m.Status(), fmt.Errorf("Polar organization ID is not configured")
+	}
+
+	m.mu.Lock()
+	enforceV2 := m.enforceV2Locked()
+	allowed := make(map[string]string, len(m.allowedV2Benefits))
+	for k, v := range m.allowedV2Benefits {
+		allowed[k] = v
+	}
+	m.mu.Unlock()
+
+	if enforceV2 && IsLegacyV1Prefix(key) {
+		return m.Status(), v1UpgradeError()
 	}
 
 	deviceID := machine.ID()
@@ -118,17 +182,36 @@ func (m *Manager) Activate(ctx context.Context, rawKey string) (Status, error) {
 		var resp struct {
 			ID         string `json:"id"`
 			LicenseKey struct {
-				Status string `json:"status"`
+				Status    string `json:"status"`
+				BenefitID string `json:"benefit_id"`
 			} `json:"license_key"`
 		}
 		if err := json.Unmarshal(body, &resp); err == nil && resp.ID != "" {
 			if resp.LicenseKey.Status != "" && resp.LicenseKey.Status != "granted" {
 				return m.Status(), fmt.Errorf("license key is %s", resp.LicenseKey.Status)
 			}
+
+			plan := InferPlanFromKey(key)
+			if enforceV2 {
+				mappedPlan, ok := allowed[resp.LicenseKey.BenefitID]
+				if !ok {
+					// Release the activation slot we just opened so we never burn a v1/other product seat
+					_, _, _ = m.postJSON(ctx, "/deactivate", map[string]any{
+						"key":             key,
+						"organization_id": m.orgID,
+						"activation_id":   resp.ID,
+					})
+					return m.Status(), v1UpgradeError()
+				}
+				plan = mappedPlan
+			}
+
 			m.mu.Lock()
 			m.saved = &persistedLicense{
 				LicenseKey:      key,
 				ActivationID:    resp.ID,
+				BenefitID:       resp.LicenseKey.BenefitID,
+				Plan:            plan,
 				LastValidatedAt: time.Now(),
 			}
 			m.saveLocked()
@@ -143,12 +226,31 @@ func (m *Manager) Activate(ctx context.Context, rawKey string) (Status, error) {
 	}
 
 	// Historical v1 Polar benefits without limit_activations return HTTP 403 or 422 on /activate.
-	// Fall back cleanly to /validate with increment_usage: 0 so existing lifetime buyers are grandfathered.
+	// When v2 benefits are enforced, show the 50% upgrade prompt; otherwise allow dev/legacy fallback.
 	if code == http.StatusForbidden || code == http.StatusUnprocessableEntity {
-		if ok, vErr := m.validateKeyDirect(ctx, key, ""); ok && vErr == nil {
+		ok, benefitID, vErr := m.validateKeyDirect(ctx, key, "")
+		if ok && vErr == nil {
+			if enforceV2 {
+				if mappedPlan, allowedOK := allowed[benefitID]; allowedOK {
+					m.mu.Lock()
+					m.saved = &persistedLicense{
+						LicenseKey:      key,
+						BenefitID:       benefitID,
+						Plan:            mappedPlan,
+						LastValidatedAt: time.Now(),
+					}
+					m.saveLocked()
+					st := m.computeStatusLocked()
+					m.mu.Unlock()
+					return st, nil
+				}
+				return m.Status(), v1UpgradeError()
+			}
 			m.mu.Lock()
 			m.saved = &persistedLicense{
 				LicenseKey:      key,
+				BenefitID:       benefitID,
+				Plan:            InferPlanFromKey(key),
 				LegacyV1Key:     true,
 				LastValidatedAt: time.Now(),
 			}
@@ -180,15 +282,26 @@ func (m *Manager) RevalidateIfNeeded(ctx context.Context) Status {
 	// Snapshot by value before releasing lock
 	snapKey := m.saved.LicenseKey
 	snapActivation := m.saved.ActivationID
+	enforceV2 := m.enforceV2Locked()
+	allowed := make(map[string]string, len(m.allowedV2Benefits))
+	for k, v := range m.allowedV2Benefits {
+		allowed[k] = v
+	}
 	m.mu.Unlock()
 
-	valid, err := m.validateKeyDirect(ctx, snapKey, snapActivation)
+	valid, benefitID, err := m.validateKeyDirect(ctx, snapKey, snapActivation)
 	if err != nil {
 		// Transient network / 5xx / 429 -> keep offline grace intact
 		if m.logger != nil {
 			m.logger.Warn("license", "revalidation deferred (keeping grace): %v", err)
 		}
 		return m.Status()
+	}
+
+	if valid && enforceV2 {
+		if _, ok := allowed[benefitID]; !ok {
+			valid = false
+		}
 	}
 
 	m.mu.Lock()
@@ -199,9 +312,15 @@ func (m *Manager) RevalidateIfNeeded(ctx context.Context) Status {
 	}
 	if valid {
 		m.saved.LastValidatedAt = time.Now()
+		if benefitID != "" {
+			m.saved.BenefitID = benefitID
+			if mapped, ok := m.allowedV2Benefits[benefitID]; ok {
+				m.saved.Plan = mapped
+			}
+		}
 		m.saveLocked()
 	} else {
-		// Definitive 4xx / revoked response -> clear entitlement
+		// Definitive 4xx / revoked / wrong-version response -> clear entitlement
 		m.saved = nil
 		_ = os.Remove(m.storePath)
 	}
@@ -246,9 +365,9 @@ func (m *Manager) Deactivate(ctx context.Context) (Status, error) {
 	return m.computeStatusLocked(), nil
 }
 
-// validateKeyDirect returns (true, nil) if granted, (false, nil) if definitively revoked/invalid,
-// or (false, err) on transient network/5xx/429 failure.
-func (m *Manager) validateKeyDirect(ctx context.Context, key, activationID string) (bool, error) {
+// validateKeyDirect returns (true, benefitID, nil) if granted, (false, "", nil) if definitively revoked/invalid,
+// or (false, "", err) on transient network/5xx/429 failure.
+func (m *Manager) validateKeyDirect(ctx context.Context, key, activationID string) (bool, string, error) {
 	payload := map[string]any{
 		"key":             key,
 		"organization_id": m.orgID,
@@ -263,22 +382,23 @@ func (m *Manager) validateKeyDirect(ctx context.Context, key, activationID strin
 
 	code, body, err := m.postJSON(ctx, "/validate", payload)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	if code == http.StatusTooManyRequests || code >= 500 {
-		return false, fmt.Errorf("polar temporary error HTTP %d", code)
+		return false, "", fmt.Errorf("polar temporary error HTTP %d", code)
 	}
 	if code >= 400 {
-		return false, nil
+		return false, "", nil
 	}
 
 	var resp struct {
-		Status string `json:"status"`
+		Status    string `json:"status"`
+		BenefitID string `json:"benefit_id"`
 	}
 	if err := json.Unmarshal(body, &resp); err != nil {
-		return false, err
+		return false, "", err
 	}
-	return resp.Status == "granted", nil
+	return resp.Status == "granted", resp.BenefitID, nil
 }
 
 func (m *Manager) postJSON(ctx context.Context, path string, payload any) (int, []byte, error) {
@@ -307,6 +427,7 @@ func (m *Manager) computeStatusLocked() Status {
 	if m.saved == nil || m.saved.LicenseKey == "" {
 		return Status{
 			IsPro:   false,
+			Plan:    PlanFree,
 			Message: "Free Plan — Unlimited single clips. Upgrade to Pro for batch exports & creator features.",
 		}
 	}
@@ -314,24 +435,36 @@ func (m *Manager) computeStatusLocked() Status {
 	withinGrace := time.Since(m.saved.LastValidatedAt) <= OfflineGracePeriod
 	offlineGrace := time.Since(m.saved.LastValidatedAt) > RevalidateInterval && withinGrace
 	hint := maskKey(m.saved.LicenseKey)
+	plan := m.saved.Plan
+	if plan == "" {
+		plan = InferPlanFromKey(m.saved.LicenseKey)
+	}
 
 	if !withinGrace {
 		return Status{
 			IsPro:           false,
+			Plan:            PlanFree,
 			LicenseKeyHint:  hint,
 			LastValidatedAt: m.saved.LastValidatedAt,
 			Message:         "Offline license grace expired. Connect to the internet to revalidate.",
 		}
 	}
 
+	msg := "CutClip v2 Pro Active"
+	if plan == PlanTeam {
+		msg = "CutClip v2 Team Active"
+	}
+
 	return Status{
 		IsPro:           true,
+		Plan:            plan,
 		LicenseKeyHint:  hint,
 		ActivationID:    m.saved.ActivationID,
+		BenefitID:       m.saved.BenefitID,
 		LastValidatedAt: m.saved.LastValidatedAt,
 		OfflineGrace:    offlineGrace,
 		LegacyV1Key:     m.saved.LegacyV1Key,
-		Message:         "CutClip Pro Active",
+		Message:         msg,
 	}
 }
 
@@ -361,10 +494,10 @@ func (m *Manager) saveLocked() {
 }
 
 func maskKey(key string) string {
-	if len(key) <= 8 {
+	if len(key) <= 10 {
 		return "****"
 	}
-	return key[:4] + "••••" + key[len(key)-4:]
+	return key[:6] + "••••" + key[len(key)-4:]
 }
 
 func extractPolarError(body []byte, code int) string {

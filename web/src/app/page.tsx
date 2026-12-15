@@ -87,9 +87,9 @@ const FAQ_ITEMS: FaqItem[] = [
       "Never. Downloading, cutting, reframing, caption burn-in, and encoding all run locally on your machine using managed FFmpeg, yt-dlp, and Deno binaries. There is no cloud render queue, no upload wait, and no account required to clip.",
   },
   {
-    question: "Is the App-Scoped Proxy Shield safe for my IP and the rest of my system?",
+    question: "Is the Network Shield (Proxy & Browser Cookies) safe for my IP and system?",
     answer:
-      "Yes. Proxy Shield only routes CutClip's own network traffic (yt-dlp, subtitle fetching, and stream previews) through your configured HTTP, HTTPS, or SOCKS5/socks5h proxy — your browser and OS network settings stay completely untouched. Combined with section-only downloads, CutClip pulls only the seconds you marked instead of full multi-hour files.",
+      "Yes. App-Scoped Proxy Shield routes only CutClip's own traffic (yt-dlp, captions, and stream previews) through your HTTP, HTTPS, or SOCKS5/socks5h proxy — your browser and OS stay untouched. Optional local Browser Cookies fix YouTube bot-checks without leaving your machine, and section-only downloads + batch pacing minimize request load.",
   },
   {
     question: "Is it notarized on macOS, and which Windows versions work?",
@@ -930,14 +930,20 @@ export default function HomePage() {
                     Most popular
                   </span>
                 </div>
-                <div className="mt-3 flex items-baseline gap-2">
+                <div className="mt-3 flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                  <span className="font-display text-xl font-medium text-[#64748B] line-through">
+                    $49
+                  </span>
                   <span className="font-display text-4xl font-bold tracking-tight text-white">
                     $29
                   </span>
-                  <span className="font-mono text-xs text-[#A5B4FC]">
-                    one-time · 2 devices · all v2.x
+                  <span className="rounded-md border border-[#F59E0B]/30 bg-[#F59E0B]/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#FCD34D]">
+                    Launch price · Save $20
                   </span>
                 </div>
+                <p className="mt-1.5 font-mono text-[11px] text-[#A5B4FC]">
+                  one-time · 2 devices · all v2.x updates
+                </p>
                 <p className="mt-2 text-sm text-[#CBD5E1]">
                   The full Creator Studio, 100% local, forever.
                 </p>
@@ -954,7 +960,7 @@ export default function HomePage() {
                     "1-click auto-captions · burn-in + .srt",
                     "Auto-Highlights peaks & chapters",
                     "Discord <10MB · GIF · ProRes presets",
-                    "Native MCP server · App-Scoped Proxy Shield",
+                    "Native MCP server · Network Shield (Proxy & Cookies)",
                     "2 device activations + all v2.x updates",
                   ].map((item) => (
                     <li key={item} className="flex items-start gap-2.5">
@@ -972,14 +978,20 @@ export default function HomePage() {
                     Team / Agency
                   </h3>
                 </div>
-                <div className="mt-3 flex items-baseline gap-2">
+                <div className="mt-3 flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                  <span className="font-display text-xl font-medium text-[#64748B] line-through">
+                    $99
+                  </span>
                   <span className="font-display text-4xl font-bold tracking-tight text-white">
                     $79
                   </span>
-                  <span className="font-mono text-xs text-[#64748B]">
-                    one-time · 5 devices
+                  <span className="rounded-md border border-[#10B981]/30 bg-[#10B981]/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#6EE7B7]">
+                    Launch price · Save $20
                   </span>
                 </div>
+                <p className="mt-1.5 font-mono text-[11px] text-[#64748B]">
+                  one-time · 5 devices · all v2.x updates
+                </p>
                 <p className="mt-2 text-sm text-[#94A3B8]">
                   For clipping teams, editors, and agencies.
                 </p>

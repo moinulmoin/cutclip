@@ -3,13 +3,10 @@
 
 export {
     AspectRatio,
+    ClipSpec,
+    ExportJob,
     ExportMode,
     ExportPreset,
     JobStatus,
     ReframeStyle
-} from "./models.js";
-
-export type {
-    ClipSpec,
-    ExportJob
 } from "./models.js";

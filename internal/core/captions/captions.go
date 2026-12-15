@@ -215,6 +215,20 @@ func FetchRemoteTranscriptWithProxy(
 	lang string,
 	proxyURL string,
 ) (*Transcript, error) {
+	return FetchRemoteTranscriptWithNetwork(ctx, engines, cooldown, cacheDir, rawURL, lang, proxyURL, "")
+}
+
+// FetchRemoteTranscriptWithNetwork downloads YouTube/web subtitles with optional app-scoped proxy and browser cookies.
+func FetchRemoteTranscriptWithNetwork(
+	ctx context.Context,
+	engines *engine.Manager,
+	cooldown *ytdlp.CooldownTracker,
+	cacheDir string,
+	rawURL string,
+	lang string,
+	proxyURL string,
+	cookiesSpec string,
+) (*Transcript, error) {
 	if err := ytdlp.ValidateURL(rawURL); err != nil {
 		return nil, err
 	}
@@ -252,6 +266,9 @@ func FetchRemoteTranscriptWithProxy(
 	}
 	if strings.TrimSpace(proxyURL) != "" {
 		args = append(args, "--proxy", strings.TrimSpace(proxyURL))
+	}
+	if strings.TrimSpace(cookiesSpec) != "" {
+		args = append(args, "--cookies-from-browser", strings.TrimSpace(cookiesSpec))
 	}
 	args = append(args, rawURL)
 

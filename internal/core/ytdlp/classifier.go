@@ -48,7 +48,7 @@ func ClassifyStderr(stderr string) ClassifiedError {
 		return ClassifiedError{
 			Kind:             ErrorRateLimited429,
 			RetryAfter:       retry,
-			Summary:          "Remote site rate-limited requests (HTTP 429). Remote downloads paused while cooldown finishes; local files still work.",
+			Summary:          "YouTube rate-limited your IP (HTTP 429). Wait briefly or open Network Shield to enable Proxy Shield / Browser Cookies. Local files still work.",
 			Retryable:        true,
 			TriggersCooldown: true,
 		}
@@ -62,7 +62,7 @@ func ClassifyStderr(stderr string) ClassifiedError {
 		return ClassifiedError{
 			Kind:             ErrorBotChallenge,
 			RetryAfter:       5 * time.Minute,
-			Summary:          "YouTube requested bot verification. Pause remote requests briefly or import a cookies.txt file in Settings.",
+			Summary:          "YouTube requested bot verification. Open Network Shield to enable Browser Cookies or an App-Scoped Proxy.",
 			Retryable:        false,
 			TriggersCooldown: true,
 		}
@@ -86,7 +86,7 @@ func ClassifyStderr(stderr string) ClassifiedError {
 		strings.Contains(lower, "login required") {
 		return ClassifiedError{
 			Kind:             ErrorAuthRequired,
-			Summary:          "This video requires authentication (age-restricted or members-only).",
+			Summary:          "This video requires sign-in (age-restricted or members-only). Enable Browser Cookies in Network Shield.",
 			Retryable:        false,
 			TriggersCooldown: false,
 		}

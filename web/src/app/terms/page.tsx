@@ -47,13 +47,17 @@ export default function TermsPage() {
                 on macOS and Windows with no watermarks.
               </li>
               <li>
-                <strong className="text-white">CutClip v2 Pro ($29 one-time):</strong>{" "}
+                <strong className="text-white">
+                  CutClip v2 Pro ($29 launch / $49 standard, one-time):
+                </strong>{" "}
                 Unlocks all v2.x Creator Studio features on up to 2 devices via
                 Polar license key activation. Includes every v2.x update forever;
                 future major versions (such as v3) are optional paid upgrades.
               </li>
               <li>
-                <strong className="text-white">Team / Agency ($79 one-time):</strong>{" "}
+                <strong className="text-white">
+                  Team / Agency ($79 launch / $99 standard, one-time):
+                </strong>{" "}
                 Includes all CutClip v2 Pro features for up to 5 device
                 activations via Polar.
               </li>

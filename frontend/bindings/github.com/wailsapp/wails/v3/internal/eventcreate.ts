@@ -6,4 +6,43 @@
 // @ts-ignore: Unused imports
 import { Create as $Create } from "@wailsio/runtime";
 
-Object.freeze($Create.Events);
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as main$0 from "../../../../moinulmoin/cutclip/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as engine$0 from "../../../../moinulmoin/cutclip/internal/core/engine/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as license$0 from "../../../../moinulmoin/cutclip/internal/core/license/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as queue$0 from "../../../../moinulmoin/cutclip/internal/core/queue/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as updater$0 from "../../../../moinulmoin/cutclip/internal/core/updater/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as ytdlp$0 from "../../../../moinulmoin/cutclip/internal/core/ytdlp/models.js";
+
+function configure() {
+    Object.freeze(Object.assign($Create.Events, {
+        "cooldown:updated": $$createType0,
+        "engine:progress": $$createType1,
+        "license:updated": $$createType2,
+        "mcp:timeline_clips": $$createType3,
+        "queue:updated": $$createType5,
+        "update:available": $$createType6,
+    }));
+}
+
+// Private type creation functions
+const $$createType0 = ytdlp$0.CooldownState.createFrom;
+const $$createType1 = engine$0.Progress.createFrom;
+const $$createType2 = license$0.Status.createFrom;
+const $$createType3 = main$0.MCPTimelinePush.createFrom;
+const $$createType4 = queue$0.ExportJob.createFrom;
+const $$createType5 = $Create.Array($$createType4);
+const $$createType6 = updater$0.Info.createFrom;
+
+configure();

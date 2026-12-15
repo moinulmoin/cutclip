@@ -32,7 +32,7 @@ declare module "@wailsio/runtime" {
             "file:dropped": string;
             "license:updated": license$0.Status;
             "mcp:timeline_clips": main$0.MCPTimelinePush;
-            "queue:updated": queue$0.ExportJob[] | null;
+            "queue:updated": queue$0.ExportJob[];
             "update:available": updater$0.Info;
         }
     }

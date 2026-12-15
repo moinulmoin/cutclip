@@ -8,7 +8,7 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
+import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Create } from "@wailsio/runtime";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -43,7 +43,9 @@ import * as ytdlp$0 from "./internal/core/ytdlp/models.js";
 import * as $models from "./models.js";
 
 export function ActivateLicense(key: string): $CancellablePromise<license$0.Status> {
-    return $Call.ByID(1598102537, key);
+    return $Call.ByID(1598102537, key).then(($result: any) => {
+        return $$createType0($result);
+    });
 }
 
 export function CancelJob(jobID: string): $CancellablePromise<void> {
@@ -51,7 +53,9 @@ export function CancelJob(jobID: string): $CancellablePromise<void> {
 }
 
 export function CheckForUpdates(): $CancellablePromise<updater$0.Info> {
-    return $Call.ByID(1580172686);
+    return $Call.ByID(1580172686).then(($result: any) => {
+        return $$createType1($result);
+    });
 }
 
 export function ClearCompletedJobs(): $CancellablePromise<void> {
@@ -59,55 +63,81 @@ export function ClearCompletedJobs(): $CancellablePromise<void> {
 }
 
 export function DeactivateLicense(): $CancellablePromise<license$0.Status> {
-    return $Call.ByID(2141414688);
+    return $Call.ByID(2141414688).then(($result: any) => {
+        return $$createType0($result);
+    });
 }
 
-export function DetectHighlights(req: $models.HighlightRequest): $CancellablePromise<highlights$0.Candidate[] | null> {
-    return $Call.ByID(1195623157, req);
+export function DetectHighlights(req: $models.HighlightRequest): $CancellablePromise<highlights$0.Candidate[]> {
+    return $Call.ByID(1195623157, req).then(($result: any) => {
+        return $$createType3($result);
+    });
 }
 
-export function EnqueueClips(req: $models.EnqueueRequest): $CancellablePromise<queue$0.ExportJob[] | null> {
-    return $Call.ByID(2909859458, req);
+export function EnqueueClips(req: $models.EnqueueRequest): $CancellablePromise<queue$0.ExportJob[]> {
+    return $Call.ByID(2909859458, req).then(($result: any) => {
+        return $$createType5($result);
+    });
 }
 
 export function FetchRemoteCaptions(rawURL: string, lang: string): $CancellablePromise<captions$0.Transcript | null> {
-    return $Call.ByID(3785919936, rawURL, lang);
+    return $Call.ByID(3785919936, rawURL, lang).then(($result: any) => {
+        return $$createType7($result);
+    });
 }
 
 export function GetBootstrapState(): $CancellablePromise<$models.BootstrapState> {
-    return $Call.ByID(2073531098);
+    return $Call.ByID(2073531098).then(($result: any) => {
+        return $$createType8($result);
+    });
 }
 
 export function GetCooldownStatus(): $CancellablePromise<ytdlp$0.CooldownState> {
-    return $Call.ByID(1250444938);
+    return $Call.ByID(1250444938).then(($result: any) => {
+        return $$createType9($result);
+    });
 }
 
 export function GetLicenseStatus(): $CancellablePromise<license$0.Status> {
-    return $Call.ByID(2982570702);
+    return $Call.ByID(2982570702).then(($result: any) => {
+        return $$createType0($result);
+    });
 }
 
 export function GetMCPSetupInfo(): $CancellablePromise<$models.MCPSetupInfo> {
-    return $Call.ByID(2936872600);
+    return $Call.ByID(2936872600).then(($result: any) => {
+        return $$createType10($result);
+    });
 }
 
 export function GetProxyConfig(): $CancellablePromise<proxycfg$0.Config> {
-    return $Call.ByID(536352521);
+    return $Call.ByID(536352521).then(($result: any) => {
+        return $$createType11($result);
+    });
 }
 
 export function InstallEngines(): $CancellablePromise<engine$0.Status> {
-    return $Call.ByID(233325881);
+    return $Call.ByID(233325881).then(($result: any) => {
+        return $$createType12($result);
+    });
 }
 
 export function LoadLocalFile(filePath: string): $CancellablePromise<$models.LoadedSource | null> {
-    return $Call.ByID(1273714044, filePath);
+    return $Call.ByID(1273714044, filePath).then(($result: any) => {
+        return $$createType14($result);
+    });
 }
 
 export function LoadRemoteURL(rawURL: string): $CancellablePromise<$models.LoadedSource | null> {
-    return $Call.ByID(185896994, rawURL);
+    return $Call.ByID(185896994, rawURL).then(($result: any) => {
+        return $$createType14($result);
+    });
 }
 
-export function LoadSubtitleFile(filePath: string): $CancellablePromise<captions$0.Cue[] | null> {
-    return $Call.ByID(2808079817, filePath);
+export function LoadSubtitleFile(filePath: string): $CancellablePromise<captions$0.Cue[]> {
+    return $Call.ByID(2808079817, filePath).then(($result: any) => {
+        return $$createType16($result);
+    });
 }
 
 export function OpenUpdateURL(rawURL: string): $CancellablePromise<void> {
@@ -115,15 +145,19 @@ export function OpenUpdateURL(rawURL: string): $CancellablePromise<void> {
 }
 
 export function PickLocalFile(): $CancellablePromise<$models.LoadedSource | null> {
-    return $Call.ByID(3812408099);
+    return $Call.ByID(3812408099).then(($result: any) => {
+        return $$createType14($result);
+    });
 }
 
 export function PickOutputDir(): $CancellablePromise<string> {
     return $Call.ByID(3932806710);
 }
 
-export function PickSubtitleFile(): $CancellablePromise<captions$0.Cue[] | null> {
-    return $Call.ByID(2262379276);
+export function PickSubtitleFile(): $CancellablePromise<captions$0.Cue[]> {
+    return $Call.ByID(2262379276).then(($result: any) => {
+        return $$createType16($result);
+    });
 }
 
 export function PreviewFeedbackLogs(): $CancellablePromise<string> {
@@ -131,7 +165,9 @@ export function PreviewFeedbackLogs(): $CancellablePromise<string> {
 }
 
 export function ResetCooldown(): $CancellablePromise<ytdlp$0.CooldownState> {
-    return $Call.ByID(768776427);
+    return $Call.ByID(768776427).then(($result: any) => {
+        return $$createType9($result);
+    });
 }
 
 export function RetryJob(jobID: string): $CancellablePromise<void> {
@@ -143,7 +179,9 @@ export function RevealInFolder(filePath: string): $CancellablePromise<void> {
 }
 
 export function SaveProxyConfig(cfg: proxycfg$0.Config): $CancellablePromise<proxycfg$0.Config> {
-    return $Call.ByID(658168588, cfg);
+    return $Call.ByID(658168588, cfg).then(($result: any) => {
+        return $$createType11($result);
+    });
 }
 
 export function SubmitFeedback(req: feedback$0.Request): $CancellablePromise<void> {
@@ -151,5 +189,27 @@ export function SubmitFeedback(req: feedback$0.Request): $CancellablePromise<voi
 }
 
 export function TestProxyConnection(proxyURL: string): $CancellablePromise<proxycfg$0.TestResult> {
-    return $Call.ByID(1922847077, proxyURL);
+    return $Call.ByID(1922847077, proxyURL).then(($result: any) => {
+        return $$createType17($result);
+    });
 }
+
+// Private type creation functions
+const $$createType0 = license$0.Status.createFrom;
+const $$createType1 = updater$0.Info.createFrom;
+const $$createType2 = highlights$0.Candidate.createFrom;
+const $$createType3 = $Create.Array($$createType2);
+const $$createType4 = queue$0.ExportJob.createFrom;
+const $$createType5 = $Create.Array($$createType4);
+const $$createType6 = captions$0.Transcript.createFrom;
+const $$createType7 = $Create.Nullable($$createType6);
+const $$createType8 = $models.BootstrapState.createFrom;
+const $$createType9 = ytdlp$0.CooldownState.createFrom;
+const $$createType10 = $models.MCPSetupInfo.createFrom;
+const $$createType11 = proxycfg$0.Config.createFrom;
+const $$createType12 = engine$0.Status.createFrom;
+const $$createType13 = $models.LoadedSource.createFrom;
+const $$createType14 = $Create.Nullable($$createType13);
+const $$createType15 = captions$0.Cue.createFrom;
+const $$createType16 = $Create.Array($$createType15);
+const $$createType17 = proxycfg$0.TestResult.createFrom;

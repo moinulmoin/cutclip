@@ -52,9 +52,11 @@ func RunStdio(ctx context.Context, appVersion, polarOrgID string) error {
 	proxyMgr := proxycfg.NewManager(dirs.DataDir)
 	ytdlpSvc := ytdlp.NewService(eng, cooldown, dirs.CacheDir, logger)
 	ytdlpSvc.SetProxyProvider(proxyMgr.ActiveURL)
+	ytdlpSvc.SetCookiesProvider(proxyMgr.ActiveCookiesSpec)
+	ytdlpSvc.SetBatchDelayProvider(proxyMgr.BatchDelay)
 	licenseMgr := license.NewManager(dirs.DataDir, polarOrgID, "", logger)
 
-	srv := newServer(dirs, appVersion, eng, cooldown, ytdlpSvc, licenseMgr, logger)
+	srv := newServer(dirs, appVersion, eng, cooldown, ytdlpSvc, proxyMgr, licenseMgr, logger)
 	return srv.Run(ctx, &mcp.StdioTransport{})
 }
 
@@ -64,6 +66,7 @@ func newServer(
 	eng *engine.Manager,
 	cooldown *ytdlp.CooldownTracker,
 	ytdlpSvc *ytdlp.Service,
+	proxyMgr *proxycfg.Manager,
 	licenseMgr *license.Manager,
 	logger *logging.Logger,
 ) *mcp.Server {
@@ -175,7 +178,12 @@ func newServer(
 		if !isPro() {
 			return errResult("Captions and transcript fetching require CutClip Pro. Activate your Polar license in CutClip."), nil, nil
 		}
-		tr, err := captions.FetchRemoteTranscript(ctx, eng, cooldown, dirs.CacheDir, args.URL, args.Lang)
+		proxyURL, cookiesSpec := "", ""
+		if proxyMgr != nil {
+			proxyURL = proxyMgr.ActiveURL()
+			cookiesSpec = proxyMgr.ActiveCookiesSpec()
+		}
+		tr, err := captions.FetchRemoteTranscriptWithNetwork(ctx, eng, cooldown, dirs.CacheDir, args.URL, args.Lang, proxyURL, cookiesSpec)
 		if err != nil {
 			return errResult(err.Error()), nil, nil
 		}
@@ -204,7 +212,7 @@ func newServer(
 		if err != nil {
 			return errResult(err.Error()), nil, nil
 		}
-		if err := populateCaptionCues(ctx, eng, cooldown, dirs.CacheDir, strings.TrimSpace(args.Source), srcType, args.SubtitlePath, args.CaptionLang, specs); err != nil {
+		if err := populateCaptionCues(ctx, eng, cooldown, proxyMgr, dirs.CacheDir, strings.TrimSpace(args.Source), srcType, args.SubtitlePath, args.CaptionLang, specs); err != nil {
 			return errResult(err.Error()), nil, nil
 		}
 		resp, err := ipc.Call(ctx, dirs.DataDir, ipc.Request{
@@ -247,7 +255,7 @@ func newServer(
 			return errResult(err.Error()), nil, nil
 		}
 		src := strings.TrimSpace(args.Source)
-		if err := populateCaptionCues(ctx, eng, cooldown, dirs.CacheDir, src, srcType, args.SubtitlePath, args.CaptionLang, specs); err != nil {
+		if err := populateCaptionCues(ctx, eng, cooldown, proxyMgr, dirs.CacheDir, src, srcType, args.SubtitlePath, args.CaptionLang, specs); err != nil {
 			return errResult(err.Error()), nil, nil
 		}
 
@@ -324,6 +332,7 @@ func populateCaptionCues(
 	ctx context.Context,
 	eng *engine.Manager,
 	cooldown *ytdlp.CooldownTracker,
+	proxyMgr *proxycfg.Manager,
 	cacheDir string,
 	source string,
 	srcType string,
@@ -354,7 +363,12 @@ func populateCaptionCues(
 			return fmt.Errorf("no valid subtitle cues found in %q", subPath)
 		}
 	} else if srcType == "remote" {
-		tr, err := captions.FetchRemoteTranscript(ctx, eng, cooldown, cacheDir, source, captionLang)
+		proxyURL, cookiesSpec := "", ""
+		if proxyMgr != nil {
+			proxyURL = proxyMgr.ActiveURL()
+			cookiesSpec = proxyMgr.ActiveCookiesSpec()
+		}
+		tr, err := captions.FetchRemoteTranscriptWithNetwork(ctx, eng, cooldown, cacheDir, source, captionLang, proxyURL, cookiesSpec)
 		if err != nil {
 			return fmt.Errorf("captions requested, but failed to fetch remote subtitles: %w", err)
 		}

@@ -36,7 +36,7 @@ func TestMCPProGatingLiveReloadAndCaptionValidation(t *testing.T) {
 	ytdlpSvc := ytdlp.NewService(eng, cooldown, dirs.CacheDir, nil)
 	licenseMgr := license.NewManager(dirs.DataDir, "org-test", "", nil)
 
-	srv := newServer(dirs, "2.0.0-test", eng, cooldown, ytdlpSvc, licenseMgr, nil)
+	srv := newServer(dirs, "2.0.0-test", eng, cooldown, ytdlpSvc, nil, licenseMgr, nil)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

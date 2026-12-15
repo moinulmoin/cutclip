@@ -6,7 +6,7 @@ export {
     CutClipService
 };
 
-export type {
+export {
     BootstrapState,
     EnqueueRequest,
     HighlightRequest,

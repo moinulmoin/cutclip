@@ -56,16 +56,34 @@ type Service struct {
 	cooldown    *CooldownTracker
 	cacheDir    string
 	logger      *logging.Logger
-	resolveMu     sync.Mutex // Serialize metadata resolutions to avoid burst-triggering anti-bot
-	lastRequest   time.Time
-	proxyMu       sync.RWMutex
-	proxyProvider func() string
+	resolveMu          sync.Mutex // Serialize metadata resolutions to avoid burst-triggering anti-bot
+	lastRequest        time.Time
+	downloadPaceMu     sync.Mutex
+	lastDownloadFinish time.Time
+	proxyMu            sync.RWMutex
+	proxyProvider      func() string
+	cookiesProvider    func() string
+	batchDelayProvider func() time.Duration
 }
 
 // SetProxyProvider configures an optional callback returning an active app-scoped proxy URL.
 func (s *Service) SetProxyProvider(fn func() string) {
 	s.proxyMu.Lock()
 	s.proxyProvider = fn
+	s.proxyMu.Unlock()
+}
+
+// SetCookiesProvider configures an optional callback returning a yt-dlp --cookies-from-browser spec.
+func (s *Service) SetCookiesProvider(fn func() string) {
+	s.proxyMu.Lock()
+	s.cookiesProvider = fn
+	s.proxyMu.Unlock()
+}
+
+// SetBatchDelayProvider configures an optional polite pause between consecutive remote clip downloads.
+func (s *Service) SetBatchDelayProvider(fn func() time.Duration) {
+	s.proxyMu.Lock()
+	s.batchDelayProvider = fn
 	s.proxyMu.Unlock()
 }
 
@@ -77,6 +95,59 @@ func (s *Service) activeProxyURL() string {
 		return ""
 	}
 	return strings.TrimSpace(fn())
+}
+
+func (s *Service) activeCookiesSpec() string {
+	s.proxyMu.RLock()
+	fn := s.cookiesProvider
+	s.proxyMu.RUnlock()
+	if fn == nil {
+		return ""
+	}
+	return strings.TrimSpace(fn())
+}
+
+func (s *Service) activeBatchDelay() time.Duration {
+	s.proxyMu.RLock()
+	fn := s.batchDelayProvider
+	s.proxyMu.RUnlock()
+	if fn == nil {
+		return 0
+	}
+	return fn()
+}
+
+// waitBatchPace applies a cancellable polite delay between consecutive remote downloads
+// to avoid tripping YouTube burst rate limits during multi-clip batches.
+func (s *Service) waitBatchPace(ctx context.Context) error {
+	delay := s.activeBatchDelay()
+	if delay <= 0 {
+		return nil
+	}
+	s.downloadPaceMu.Lock()
+	last := s.lastDownloadFinish
+	s.downloadPaceMu.Unlock()
+	if last.IsZero() {
+		return nil
+	}
+	remaining := delay - time.Since(last)
+	if remaining <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(remaining)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func (s *Service) recordDownloadFinished() {
+	s.downloadPaceMu.Lock()
+	s.lastDownloadFinish = time.Now()
+	s.downloadPaceMu.Unlock()
 }
 
 func NewService(engines *engine.Manager, cooldown *CooldownTracker, cacheDir string, logger *logging.Logger) *Service {
@@ -137,6 +208,9 @@ func (s *Service) Inspect(ctx context.Context, rawURL string) (*RemoteMediaInfo,
 	}
 	if proxyURL := s.activeProxyURL(); proxyURL != "" {
 		args = append(args, "--proxy", proxyURL)
+	}
+	if cookiesSpec := s.activeCookiesSpec(); cookiesSpec != "" {
+		args = append(args, "--cookies-from-browser", cookiesSpec)
 	}
 	args = append(args, rawURL)
 
@@ -202,6 +276,11 @@ func (s *Service) DownloadSource(ctx context.Context, rawURL, videoID, maxHeight
 		return targetMP4, nil
 	}
 
+	if err := s.waitBatchPace(ctx); err != nil {
+		return "", err
+	}
+	defer s.recordDownloadFinished()
+
 	// Isolated staging directory per attempt ensures failed/canceled partials can never pollute retries
 	stageDir, err := os.MkdirTemp(videosDir, ".dl-*")
 	if err != nil {
@@ -235,6 +314,9 @@ func (s *Service) DownloadSource(ctx context.Context, rawURL, videoID, maxHeight
 	}
 	if proxyURL := s.activeProxyURL(); proxyURL != "" {
 		args = append(args, "--proxy", proxyURL)
+	}
+	if cookiesSpec := s.activeCookiesSpec(); cookiesSpec != "" {
+		args = append(args, "--cookies-from-browser", cookiesSpec)
 	}
 	args = append(args, rawURL)
 
@@ -327,6 +409,11 @@ func (s *Service) DownloadSection(
 		maxHeight = "1080"
 	}
 
+	if err := s.waitBatchPace(ctx); err != nil {
+		return "", 0, err
+	}
+	defer s.recordDownloadFinished()
+
 	padStart := math.Max(0, startSec-2.0)
 	padEnd := endSec + 2.0
 
@@ -363,6 +450,9 @@ func (s *Service) DownloadSection(
 	}
 	if proxyURL := s.activeProxyURL(); proxyURL != "" {
 		args = append(args, "--proxy", proxyURL)
+	}
+	if cookiesSpec := s.activeCookiesSpec(); cookiesSpec != "" {
+		args = append(args, "--cookies-from-browser", cookiesSpec)
 	}
 	args = append(args, rawURL)
 

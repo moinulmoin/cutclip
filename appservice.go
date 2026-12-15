@@ -33,6 +33,13 @@ var AppVersion = "2.0.0"
 // PolarOrganizationID is the live production Polar organization ID for CutClip.
 const PolarOrganizationID = "62f7c153-5a03-4f00-97b4-5183df86a0d9"
 
+// PolarV2ProBenefitID and PolarV2TeamBenefitID enforce CutClip v2 Pro (CCV2P-) and Team (CCV2T-)
+// entitlements once created in Polar. Can also be injected via -ldflags or env vars.
+var (
+	PolarV2ProBenefitID  = ""
+	PolarV2TeamBenefitID = ""
+)
+
 type BootstrapState struct {
 	AppVersion string              `json:"appVersion"`
 	OS         string              `json:"os"`
@@ -156,6 +163,8 @@ func NewCutClipService() (*CutClipService, error) {
 	mediaSrv.SetProxyProvider(svc.proxyMgr.ActiveURL)
 	svc.ytdlpSvc = ytdlp.NewService(eng, svc.cooldown, dirs.CacheDir, logger)
 	svc.ytdlpSvc.SetProxyProvider(svc.proxyMgr.ActiveURL)
+	svc.ytdlpSvc.SetCookiesProvider(svc.proxyMgr.ActiveCookiesSpec)
+	svc.ytdlpSvc.SetBatchDelayProvider(svc.proxyMgr.BatchDelay)
 	exporter := queue.NewExporter(eng, logger)
 	svc.queueMgr = queue.NewManager(dirs.DataDir, exporter, svc.ytdlpSvc, svc.cooldown, logger, func(jobs []queue.ExportJob) {
 		if svc.app != nil {
@@ -165,6 +174,7 @@ func NewCutClipService() (*CutClipService, error) {
 
 	orgID := resolvePolarOrgID()
 	svc.licenseMgr = license.NewManager(dirs.DataDir, orgID, os.Getenv("CUTCLIP_POLAR_BASE_URL"), logger)
+	svc.licenseMgr.SetAllowedV2Benefits(resolvePolarV2ProBenefitID(), resolvePolarV2TeamBenefitID())
 	svc.feedbackCl = feedback.NewClient("", AppVersion, logger)
 
 	if ipcSrv, ipcErr := ipc.Listen(dirs.DataDir, svc.handleIPC); ipcErr == nil {
@@ -182,6 +192,20 @@ func resolvePolarOrgID() string {
 		return orgID
 	}
 	return PolarOrganizationID
+}
+
+func resolvePolarV2ProBenefitID() string {
+	if id := os.Getenv("CUTCLIP_POLAR_V2_PRO_BENEFIT_ID"); id != "" {
+		return id
+	}
+	return PolarV2ProBenefitID
+}
+
+func resolvePolarV2TeamBenefitID() string {
+	if id := os.Getenv("CUTCLIP_POLAR_V2_TEAM_BENEFIT_ID"); id != "" {
+		return id
+	}
+	return PolarV2TeamBenefitID
 }
 
 func (s *CutClipService) bindApp(app *application.App) {
@@ -462,7 +486,16 @@ func (s *CutClipService) FetchRemoteCaptions(rawURL, lang string) (*captions.Tra
 	if !s.licenseMgr.IsPro() {
 		return nil, fmt.Errorf("PRO_REQUIRED: Auto-Captions & SRT export require CutClip Pro.")
 	}
-	return captions.FetchRemoteTranscriptWithProxy(context.Background(), s.engines, s.cooldown, s.dirs.CacheDir, rawURL, lang, s.proxyMgr.ActiveURL())
+	return captions.FetchRemoteTranscriptWithNetwork(
+		context.Background(),
+		s.engines,
+		s.cooldown,
+		s.dirs.CacheDir,
+		rawURL,
+		lang,
+		s.proxyMgr.ActiveURL(),
+		s.proxyMgr.ActiveCookiesSpec(),
+	)
 }
 
 func (s *CutClipService) PickSubtitleFile() ([]captions.Cue, error) {
@@ -672,11 +705,14 @@ func (s *CutClipService) GetProxyConfig() proxycfg.Config {
 func (s *CutClipService) SaveProxyConfig(cfg proxycfg.Config) (proxycfg.Config, error) {
 	saved, err := s.proxyMgr.Save(cfg)
 	if err == nil && s.logger != nil {
-		if saved.Enabled {
-			s.logger.Info("network", "app-scoped proxy enabled (%s)", saved.DisplayURL)
-		} else {
-			s.logger.Info("network", "app-scoped proxy disabled (direct connection)")
-		}
+		s.logger.Info(
+			"network",
+			"network shield saved (proxy=%v %s, cookies=%q, batchDelay=%ds)",
+			saved.Enabled,
+			saved.DisplayURL,
+			saved.CookiesBrowser,
+			saved.BatchDelaySec,
+		)
 	}
 	return saved, err
 }

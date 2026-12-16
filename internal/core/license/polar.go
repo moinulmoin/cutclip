@@ -161,6 +161,10 @@ func (m *Manager) Activate(ctx context.Context, rawKey string) (Status, error) {
 	}
 
 	m.mu.Lock()
+	var existingID string
+	if m.saved != nil && m.saved.LicenseKey == key {
+		existingID = m.saved.ActivationID
+	}
 	enforceV2 := m.enforceV2Locked()
 	allowed := make(map[string]string, len(m.allowedV2Benefits))
 	for k, v := range m.allowedV2Benefits {
@@ -172,10 +176,32 @@ func (m *Manager) Activate(ctx context.Context, rawKey string) (Status, error) {
 		return m.Status(), v1UpgradeError()
 	}
 
-	// Release this device's existing activation before taking a new one, so switching or
-	// re-entering a key never strands a Polar device slot.
-	if err := m.releaseExistingForReactivation(ctx); err != nil {
-		return m.Status(), err
+	if existingID != "" {
+		valid, benefit, err := m.validateKeyDirect(ctx, key, existingID)
+		if err != nil {
+			return m.Status(), fmt.Errorf("could not reach Polar: %w", err)
+		}
+		plan, ok := allowed[benefit]
+		if valid && (!enforceV2 || ok) {
+			if !enforceV2 {
+				plan = InferPlanFromKey(key)
+			}
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if m.saved == nil || m.saved.LicenseKey != key || m.saved.ActivationID != existingID {
+				return m.computeStatusLocked(), nil
+			}
+			refreshed := *m.saved
+			refreshed.LastValidatedAt = time.Now()
+			refreshed.BenefitID = benefit
+			refreshed.Plan = plan
+			if err := m.saveLocked(&refreshed); err != nil {
+				return m.computeStatusLocked(), fmt.Errorf("could not save license: %w", err)
+			}
+			m.saved = &refreshed
+			return m.computeStatusLocked(), nil
+		}
+		// Polar rejected the saved activation. Try registering the device again.
 	}
 
 	deviceID := machine.ID()
@@ -224,18 +250,13 @@ func (m *Manager) Activate(ctx context.Context, rawKey string) (Status, error) {
 				plan = mappedPlan
 			}
 
-			m.mu.Lock()
-			m.saved = &persistedLicense{
+			return m.installLicense(ctx, &persistedLicense{
 				LicenseKey:      key,
 				ActivationID:    resp.ID,
 				BenefitID:       resp.LicenseKey.BenefitID,
 				Plan:            plan,
 				LastValidatedAt: time.Now(),
-			}
-			m.saveLocked()
-			st := m.computeStatusLocked()
-			m.mu.Unlock()
-			return st, nil
+			})
 		}
 	}
 
@@ -256,18 +277,13 @@ func (m *Manager) Activate(ctx context.Context, rawKey string) (Status, error) {
 				}
 				return m.Status(), v1UpgradeError()
 			}
-			m.mu.Lock()
-			m.saved = &persistedLicense{
+			return m.installLicense(ctx, &persistedLicense{
 				LicenseKey:      key,
 				BenefitID:       benefitID,
 				Plan:            InferPlanFromKey(key),
 				LegacyV1Key:     true,
 				LastValidatedAt: time.Now(),
-			}
-			m.saveLocked()
-			st := m.computeStatusLocked()
-			m.mu.Unlock()
-			return st, nil
+			})
 		}
 	}
 
@@ -279,7 +295,7 @@ func (m *Manager) Activate(ctx context.Context, rawKey string) (Status, error) {
 // concurrent Activate/Deactivate changes during the in-flight HTTP call.
 func (m *Manager) RevalidateIfNeeded(ctx context.Context) Status {
 	m.mu.Lock()
-	if m.saved == nil || m.saved.LicenseKey == "" {
+	if m.saved == nil || m.saved.LicenseKey == "" || (m.enforceV2Locked() && m.saved.ActivationID == "") {
 		st := m.computeStatusLocked()
 		m.mu.Unlock()
 		return st
@@ -299,17 +315,7 @@ func (m *Manager) RevalidateIfNeeded(ctx context.Context) Status {
 	}
 	m.mu.Unlock()
 
-	var (
-		valid     bool
-		benefitID string
-		err       error
-	)
-	if enforceV2 && snapActivation == "" {
-		// v2 entitlements must be bound to a Polar activation on this device
-		valid = false
-	} else {
-		valid, benefitID, err = m.validateKeyDirect(ctx, snapKey, snapActivation)
-	}
+	valid, benefitID, err := m.validateKeyDirect(ctx, snapKey, snapActivation)
 	if err == nil {
 		m.mu.Lock()
 		m.revalidatedOnce = true
@@ -343,7 +349,7 @@ func (m *Manager) RevalidateIfNeeded(ctx context.Context) Status {
 				m.saved.Plan = mapped
 			}
 		}
-		m.saveLocked()
+		_ = m.saveLocked(m.saved)
 	} else {
 		// Definitive 4xx / revoked / wrong-version response -> clear entitlement
 		m.saved = nil
@@ -390,39 +396,36 @@ func (m *Manager) Deactivate(ctx context.Context) (Status, error) {
 	return m.computeStatusLocked(), nil
 }
 
-// releaseExistingForReactivation frees the activation currently saved on this device before a new
-// activation. Network/5xx failures abort (so no seat is stranded); a definitive Polar rejection
-// (stale, revoked, or invalid saved key) just clears the local record.
-func (m *Manager) releaseExistingForReactivation(ctx context.Context) error {
+// Save the replacement before releasing the previous device slot.
+func (m *Manager) installLicense(ctx context.Context, next *persistedLicense) (Status, error) {
 	m.mu.Lock()
-	if m.saved == nil {
-		m.mu.Unlock()
-		return nil
+	old := m.saved
+	err := m.saveLocked(next)
+	if err == nil {
+		m.saved = next
 	}
-	snapKey, snapActivation := m.saved.LicenseKey, m.saved.ActivationID
+	st := m.computeStatusLocked()
 	m.mu.Unlock()
-
-	if snapActivation != "" && m.orgID != "" {
-		code, _, err := m.postJSON(ctx, "/deactivate", map[string]any{
-			"key":             snapKey,
-			"organization_id": m.orgID,
-			"activation_id":   snapActivation,
-		})
-		if err != nil {
-			return fmt.Errorf("could not reach Polar to release this device's current license: %w", err)
+	if err != nil {
+		// Roll back only the newly opened slot.
+		if next.ActivationID != "" && (old == nil || old.ActivationID != next.ActivationID) {
+			m.releaseBestEffort(ctx, next.LicenseKey, next.ActivationID)
 		}
-		if code == http.StatusTooManyRequests || code >= 500 {
-			return fmt.Errorf("Polar is temporarily unavailable (HTTP %d). Please try again in a moment.", code)
-		}
+		return st, fmt.Errorf("could not save license: %w", err)
 	}
+	if old != nil && old.LicenseKey != next.LicenseKey && old.ActivationID != "" {
+		m.releaseBestEffort(ctx, old.LicenseKey, old.ActivationID)
+	}
+	return st, nil
+}
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.saved != nil && m.saved.LicenseKey == snapKey && m.saved.ActivationID == snapActivation {
-		m.saved = nil
-		_ = os.Remove(m.storePath)
+func (m *Manager) releaseBestEffort(ctx context.Context, key, id string) {
+	code, _, err := m.postJSON(ctx, "/deactivate", map[string]any{
+		"key": key, "organization_id": m.orgID, "activation_id": id,
+	})
+	if (err != nil || ((code < 200 || code >= 300) && code != http.StatusNotFound)) && m.logger != nil {
+		m.logger.Warn("license", "could not release activation %s (HTTP %d, err %v)", id, code, err)
 	}
-	return nil
 }
 
 // validateKeyDirect returns (true, benefitID, nil) if granted, (false, "", nil) if definitively revoked/invalid,
@@ -493,9 +496,7 @@ func (m *Manager) computeStatusLocked() Status {
 	}
 
 	now := time.Now()
-	// A timestamp in the future means a rolled-back clock or an edited file: require a fresh online check.
-	withinGrace := !m.saved.LastValidatedAt.After(now.Add(5*time.Minute)) &&
-		now.Sub(m.saved.LastValidatedAt) <= OfflineGracePeriod
+	withinGrace := now.Sub(m.saved.LastValidatedAt) <= OfflineGracePeriod
 	offlineGrace := now.Sub(m.saved.LastValidatedAt) > RevalidateInterval && withinGrace
 	hint := maskKey(m.saved.LicenseKey)
 	plan := m.saved.Plan
@@ -555,18 +556,16 @@ func (m *Manager) load() {
 	}
 }
 
-func (m *Manager) saveLocked() {
-	if m.saved == nil {
-		return
-	}
-	raw, err := json.MarshalIndent(m.saved, "", "  ")
+func (m *Manager) saveLocked(record *persistedLicense) error {
+	raw, err := json.MarshalIndent(record, "", "  ")
 	if err != nil {
-		return
+		return err
 	}
 	tmp := m.storePath + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err == nil {
-		_ = os.Rename(tmp, m.storePath)
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
 	}
+	return os.Rename(tmp, m.storePath)
 }
 
 func maskKey(key string) string {

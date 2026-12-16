@@ -28,7 +28,7 @@ import (
 )
 
 // AppVersion can be overridden at build time via -ldflags "-X main.AppVersion=2.0.1".
-var AppVersion = "2.0.0"
+var AppVersion = "2.0.1"
 
 // PolarOrganizationID is the live production Polar organization ID for CutClip.
 const PolarOrganizationID = "62f7c153-5a03-4f00-97b4-5183df86a0d9"

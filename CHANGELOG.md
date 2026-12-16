@@ -5,6 +5,24 @@ All notable changes to CutClip will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.1] - 2026-12-16
+
+First public release of CutClip v2, a ground-up rebuild for macOS and Windows. (2.0.0 was withdrawn before launch.)
+
+### Added
+- Windows 10/11 64-bit support (installer and portable zip), alongside a universal macOS build (Apple Silicon + Intel)
+- Creator Studio: draggable 9:16 / 1:1 crop, Blur BG, and Podcast Split L/R framing
+- One-click auto-captions, burned in or exported as `.srt`
+- Auto-Highlights to find peak moments and chapters
+- Batch multi-clip exports with MP4, MP3, GIF, ProRes, and Discord <10 MB presets
+- Native MCP server (`cutclip --mcp`) for Claude, Cursor, and other AI agents
+- Section-only downloads, so short clips from long videos download in seconds
+- Network Shield: app-only HTTP/SOCKS5 proxy, browser cookies, batch pacing, and one-click recovery from YouTube rate limits
+
+### Changed
+- Licensing is now version-based: CutClip v2 Pro (`CCV2P-`, 2 devices) and Team (`CCV2T-`, 5 devices) keys unlock v2. v1 keys keep working in v1 and get a 50% upgrade offer in v2.
+- Source is now licensed under FSL-1.1-MIT
+
 ## [1.1.0] - 2025-07-08
 
 ### Added

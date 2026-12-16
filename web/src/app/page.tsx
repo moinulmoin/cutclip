@@ -236,7 +236,7 @@ export default function HomePage() {
                   <WindowsIcon className="h-3.5 w-3.5 text-[#94A3B8]" />
                   <span>Windows 64-bit</span>
                   <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-[#94A3B8]">
-                    Releases
+                    Installer
                   </span>
                 </a>
               </div>

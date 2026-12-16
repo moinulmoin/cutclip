@@ -26,3 +26,4 @@ web/.env.*
 CLAUDE.local.md
 .DS_Store
 agent-docs/
+.vercel

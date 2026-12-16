@@ -24,12 +24,12 @@ export const siteConfig = {
   twitter: "@imoinulmoin",
   contactEmail: "contact@moinulmoin.com",
   githubUrl: "https://github.com/moinulmoin/cutclip",
-  releasesUrl: "https://github.com/moinulmoin/cutclip/releases/tag/v2.0.1",
+  releasesUrl: "https://github.com/moinulmoin/cutclip/releases/tag/v2.0.2",
   changelogUrl: "https://github.com/moinulmoin/cutclip/releases",
   macosDmgUrl:
-    "https://github.com/moinulmoin/cutclip/releases/download/v2.0.1/CutClip-2.0.1-macos-universal.dmg",
+    "https://github.com/moinulmoin/cutclip/releases/download/v2.0.2/CutClip-2.0.2-macos-universal.dmg",
   windowsDownloadUrl:
-    "https://github.com/moinulmoin/cutclip/releases/download/v2.0.1/CutClip-2.0.1-windows-amd64-setup.exe",
+    "https://github.com/moinulmoin/cutclip/releases/download/v2.0.2/CutClip-2.0.2-windows-amd64-setup.exe",
   v1UpgradeUrl:
     "mailto:contact@moinulmoin.com?subject=CutClip%20v1%20to%20v2%20Pro%2050%25%20Off%20Upgrade&body=Hi%2C%20I%20own%20CutClip%20v1%20and%20would%20like%20my%2050%25%20off%20upgrade%20code%20for%20CutClip%20v2%20Pro.%0A%0APurchase%20email%20or%20v1%20Polar%20license%20key%3A%20",
 } as const;

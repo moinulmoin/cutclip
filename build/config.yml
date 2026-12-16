@@ -11,7 +11,7 @@ info:
   description: "Fast cross-platform video clipper for macOS and Windows"
   copyright: "© 2026 Ideaplexa LLC"
   comments: "CutClip v2 — Fast Video Clipping Studio & Native MCP Server"
-  version: "2.0.1"
+  version: "2.0.2"
   # cfBundleIconName: "appicon" # The macOS icon name in Assets.car icon bundles (optional)
   #                               # Should match the name of your .icon file without the extension
   #                               # If not set and Assets.car exists, defaults to "appicon"

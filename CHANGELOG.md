@@ -5,6 +5,19 @@ All notable changes to CutClip will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.2] - 2026-12-16
+
+Licensing reliability and security update. Recommended for everyone on 2.0.1.
+
+### Fixed
+- A license key that has reached its device limit can no longer unlock Pro on additional computers
+- Switching to a different license key activates the new key before releasing the old device, so a typo or network error never removes a working license
+- Re-entering the same key no longer uses up or releases a device slot
+- Temporary network errors, timeouts or Polar outages never remove a saved license (30-day offline grace still applies)
+- Pro and Team plans are always read from the license itself, not from the saved local file
+- The MCP server (`cutclip --mcp`) applies the same v2 license rules as the app
+- The app re-checks the license periodically while it stays open, not only at startup
+
 ## [2.0.1] - 2026-12-16
 
 First public release of CutClip v2, a ground-up rebuild for macOS and Windows. (2.0.0 was withdrawn before launch.)

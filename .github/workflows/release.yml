@@ -30,7 +30,8 @@ jobs:
     steps:
       - id: ver
         env:
-          HAS_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE_BASE64 != '' }}
+          # Tag releases only build macOS in CI when the full sign + notarize chain is configured
+          HAS_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE_BASE64 != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' && secrets.APPLE_SIGNING_IDENTITY != '' && secrets.APPLE_ID != '' && (secrets.APPLE_PASSWORD != '' || secrets.NOTARIZATION_PASSWORD != '') && (secrets.APPLE_TEAM_ID != '' || secrets.TEAM_ID != '') }}
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
@@ -40,7 +41,7 @@ jobs:
             if [[ "${HAS_APPLE_CERT}" == "true" ]]; then
               echo "run_macos=true" >> "$GITHUB_OUTPUT"
             else
-              echo "::notice::APPLE_CERTIFICATE_BASE64 not set; skipping unsigned macOS CI upload on tag push (Windows will still build)."
+              echo "::notice::Apple signing/notarization secrets incomplete; skipping macOS CI build on tag push so a locally notarized release is never overwritten (Windows will still build)."
               echo "run_macos=false" >> "$GITHUB_OUTPUT"
             fi
           else
@@ -139,6 +140,10 @@ jobs:
           ZIP_OUT="dist/CutClip-${VERSION}-macos-universal.zip"
           DMG_OUT="dist/CutClip-${VERSION}-macos-universal.dmg"
 
+          if [[ "${GITHUB_REF}" == refs/tags/* ]] && { [ -z "${APPLE_CERTIFICATE_BASE64}" ] || [ -z "${APPLE_SIGNING_IDENTITY}" ] || [ -z "${APPLE_ID}" ] || [ -z "${APPLE_PASSWORD}" ] || [ -z "${APPLE_TEAM_ID}" ]; }; then
+            echo "::error::Tag release requires full Apple signing + notarization secrets; refusing to publish unsigned or unnotarized macOS assets." >&2
+            exit 1
+          fi
           if [ -n "${APPLE_CERTIFICATE_BASE64}" ] && [ -n "${APPLE_SIGNING_IDENTITY}" ]; then
             KEYCHAIN_PATH="${RUNNER_TEMP}/cutclip-build.keychain-db"
             KEYCHAIN_PASS="$(openssl rand -hex 24)"

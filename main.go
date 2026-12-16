@@ -33,7 +33,7 @@ func main() {
 	// Parse --mcp BEFORE any Wails GUI initialization so stdout remains pure MCP JSON-RPC.
 	for _, arg := range os.Args[1:] {
 		if arg == "--mcp" {
-			if err := mcpserver.RunStdio(context.Background(), AppVersion, resolvePolarOrgID()); err != nil {
+			if err := mcpserver.RunStdio(context.Background(), AppVersion, resolvePolarOrgID(), resolvePolarV2ProBenefitID(), resolvePolarV2TeamBenefitID()); err != nil {
 				os.Exit(1)
 			}
 			return

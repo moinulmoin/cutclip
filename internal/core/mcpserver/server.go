@@ -36,7 +36,7 @@ type ClipInput struct {
 
 // RunStdio launches CutClip's embedded MCP server over stdio.
 // Must be invoked before Wails GUI initialization so stdout stays exclusively JSON-RPC.
-func RunStdio(ctx context.Context, appVersion, polarOrgID string) error {
+func RunStdio(ctx context.Context, appVersion, polarOrgID, v2ProBenefitID, v2TeamBenefitID string) error {
 	dirs, err := paths.Resolve()
 	if err != nil {
 		return err
@@ -55,6 +55,7 @@ func RunStdio(ctx context.Context, appVersion, polarOrgID string) error {
 	ytdlpSvc.SetCookiesProvider(proxyMgr.ActiveCookiesSpec)
 	ytdlpSvc.SetBatchDelayProvider(proxyMgr.BatchDelay)
 	licenseMgr := license.NewManager(dirs.DataDir, polarOrgID, "", logger)
+	licenseMgr.SetAllowedV2Benefits(v2ProBenefitID, v2TeamBenefitID)
 
 	srv := newServer(dirs, appVersion, eng, cooldown, ytdlpSvc, proxyMgr, licenseMgr, logger)
 	return srv.Run(ctx, &mcp.StdioTransport{})

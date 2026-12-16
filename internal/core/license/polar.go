@@ -63,6 +63,7 @@ type Manager struct {
 	httpClient        *http.Client
 	allowedV2Benefits map[string]string // benefit_id -> PlanPro | PlanTeam
 	saved             *persistedLicense
+	revalidatedOnce   bool // forces one online check per process start, so edited license files can't coast
 }
 
 func NewManager(dataDir, orgID, baseURL string, logger *logging.Logger) *Manager {
@@ -135,6 +136,14 @@ func InferPlanFromKey(key string) string {
 	return PlanPro
 }
 
+func activationLimitMessage(body []byte, code int) string {
+	msg := "This license is already active on its maximum number of devices (2 for Pro, 5 for Team)."
+	if detail := extractPolarError(body, code); detail != "" && !strings.HasPrefix(detail, "License verification failed") && !strings.HasPrefix(detail, "Invalid license key") {
+		msg = detail + "."
+	}
+	return msg + " Deactivate CutClip on another device, then try again."
+}
+
 func v1UpgradeError() error {
 	return fmt.Errorf("V1_UPGRADE_REQUIRED: That is a CutClip v1 license key. CutClip v1 stays yours forever — claim your 50%% off upgrade to CutClip v2 Pro ($14.50).")
 }
@@ -161,6 +170,12 @@ func (m *Manager) Activate(ctx context.Context, rawKey string) (Status, error) {
 
 	if enforceV2 && IsLegacyV1Prefix(key) {
 		return m.Status(), v1UpgradeError()
+	}
+
+	// Release this device's existing activation before taking a new one, so switching or
+	// re-entering a key never strands a Polar device slot.
+	if err := m.releaseExistingForReactivation(ctx); err != nil {
+		return m.Status(), err
 	}
 
 	deviceID := machine.ID()
@@ -196,11 +211,14 @@ func (m *Manager) Activate(ctx context.Context, rawKey string) (Status, error) {
 				mappedPlan, ok := allowed[resp.LicenseKey.BenefitID]
 				if !ok {
 					// Release the activation slot we just opened so we never burn a v1/other product seat
-					_, _, _ = m.postJSON(ctx, "/deactivate", map[string]any{
+					rbCode, _, rbErr := m.postJSON(ctx, "/deactivate", map[string]any{
 						"key":             key,
 						"organization_id": m.orgID,
 						"activation_id":   resp.ID,
 					})
+					if (rbErr != nil || rbCode < 200 || rbCode >= 300) && m.logger != nil {
+						m.logger.Warn("license", "could not roll back non-v2 activation %s (HTTP %d, err %v)", resp.ID, rbCode, rbErr)
+					}
 					return m.Status(), v1UpgradeError()
 				}
 				plan = mappedPlan
@@ -231,18 +249,10 @@ func (m *Manager) Activate(ctx context.Context, rawKey string) (Status, error) {
 		ok, benefitID, vErr := m.validateKeyDirect(ctx, key, "")
 		if ok && vErr == nil {
 			if enforceV2 {
-				if mappedPlan, allowedOK := allowed[benefitID]; allowedOK {
-					m.mu.Lock()
-					m.saved = &persistedLicense{
-						LicenseKey:      key,
-						BenefitID:       benefitID,
-						Plan:            mappedPlan,
-						LastValidatedAt: time.Now(),
-					}
-					m.saveLocked()
-					st := m.computeStatusLocked()
-					m.mu.Unlock()
-					return st, nil
+				if _, allowedOK := allowed[benefitID]; allowedOK {
+					// A valid v2 key that Polar refused to activate (e.g. activation limit reached).
+					// Never unlock without a device-bound activation, or one key could unlock unlimited machines.
+					return m.Status(), fmt.Errorf("ACTIVATION_LIMIT: %s", activationLimitMessage(body, code))
 				}
 				return m.Status(), v1UpgradeError()
 			}
@@ -274,7 +284,7 @@ func (m *Manager) RevalidateIfNeeded(ctx context.Context) Status {
 		m.mu.Unlock()
 		return st
 	}
-	if time.Since(m.saved.LastValidatedAt) < RevalidateInterval {
+	if m.revalidatedOnce && !m.saved.LastValidatedAt.After(time.Now()) && time.Since(m.saved.LastValidatedAt) < RevalidateInterval {
 		st := m.computeStatusLocked()
 		m.mu.Unlock()
 		return st
@@ -289,7 +299,22 @@ func (m *Manager) RevalidateIfNeeded(ctx context.Context) Status {
 	}
 	m.mu.Unlock()
 
-	valid, benefitID, err := m.validateKeyDirect(ctx, snapKey, snapActivation)
+	var (
+		valid     bool
+		benefitID string
+		err       error
+	)
+	if enforceV2 && snapActivation == "" {
+		// v2 entitlements must be bound to a Polar activation on this device
+		valid = false
+	} else {
+		valid, benefitID, err = m.validateKeyDirect(ctx, snapKey, snapActivation)
+	}
+	if err == nil {
+		m.mu.Lock()
+		m.revalidatedOnce = true
+		m.mu.Unlock()
+	}
 	if err != nil {
 		// Transient network / 5xx / 429 -> keep offline grace intact
 		if m.logger != nil {
@@ -365,6 +390,41 @@ func (m *Manager) Deactivate(ctx context.Context) (Status, error) {
 	return m.computeStatusLocked(), nil
 }
 
+// releaseExistingForReactivation frees the activation currently saved on this device before a new
+// activation. Network/5xx failures abort (so no seat is stranded); a definitive Polar rejection
+// (stale, revoked, or invalid saved key) just clears the local record.
+func (m *Manager) releaseExistingForReactivation(ctx context.Context) error {
+	m.mu.Lock()
+	if m.saved == nil {
+		m.mu.Unlock()
+		return nil
+	}
+	snapKey, snapActivation := m.saved.LicenseKey, m.saved.ActivationID
+	m.mu.Unlock()
+
+	if snapActivation != "" && m.orgID != "" {
+		code, _, err := m.postJSON(ctx, "/deactivate", map[string]any{
+			"key":             snapKey,
+			"organization_id": m.orgID,
+			"activation_id":   snapActivation,
+		})
+		if err != nil {
+			return fmt.Errorf("could not reach Polar to release this device's current license: %w", err)
+		}
+		if code == http.StatusTooManyRequests || code >= 500 {
+			return fmt.Errorf("Polar is temporarily unavailable (HTTP %d). Please try again in a moment.", code)
+		}
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.saved != nil && m.saved.LicenseKey == snapKey && m.saved.ActivationID == snapActivation {
+		m.saved = nil
+		_ = os.Remove(m.storePath)
+	}
+	return nil
+}
+
 // validateKeyDirect returns (true, benefitID, nil) if granted, (false, "", nil) if definitively revoked/invalid,
 // or (false, "", err) on transient network/5xx/429 failure.
 func (m *Manager) validateKeyDirect(ctx context.Context, key, activationID string) (bool, string, error) {
@@ -432,12 +492,28 @@ func (m *Manager) computeStatusLocked() Status {
 		}
 	}
 
-	withinGrace := time.Since(m.saved.LastValidatedAt) <= OfflineGracePeriod
-	offlineGrace := time.Since(m.saved.LastValidatedAt) > RevalidateInterval && withinGrace
+	now := time.Now()
+	// A timestamp in the future means a rolled-back clock or an edited file: require a fresh online check.
+	withinGrace := !m.saved.LastValidatedAt.After(now.Add(5*time.Minute)) &&
+		now.Sub(m.saved.LastValidatedAt) <= OfflineGracePeriod
+	offlineGrace := now.Sub(m.saved.LastValidatedAt) > RevalidateInterval && withinGrace
 	hint := maskKey(m.saved.LicenseKey)
 	plan := m.saved.Plan
 	if plan == "" {
 		plan = InferPlanFromKey(m.saved.LicenseKey)
+	}
+	if m.enforceV2Locked() {
+		// Plan comes from the Polar benefit, never from editable local fields.
+		mapped, ok := m.allowedV2Benefits[m.saved.BenefitID]
+		if !ok || m.saved.ActivationID == "" {
+			return Status{
+				IsPro:          false,
+				Plan:           PlanFree,
+				LicenseKeyHint: hint,
+				Message:        "License needs to be re-activated. Connect to the internet and activate your CutClip v2 key.",
+			}
+		}
+		plan = mapped
 	}
 
 	if !withinGrace {

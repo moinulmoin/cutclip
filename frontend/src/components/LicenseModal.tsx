@@ -31,7 +31,7 @@ export function LicenseModal({ status, onClose, onActivate, onDeactivate }: Lice
         setIsV1UpgradePrompt(true);
         setError(msg.replace("V1_UPGRADE_REQUIRED:", "").trim());
       } else {
-        setError(msg);
+        setError(msg.replace("ACTIVATION_LIMIT:", "").trim());
       }
     } finally {
       setBusy(false);

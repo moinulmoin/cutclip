@@ -56,7 +56,7 @@ func RunStdio(ctx context.Context, appVersion, polarOrgID, v2ProBenefitID, v2Tea
 	ytdlpSvc.SetBatchDelayProvider(proxyMgr.BatchDelay)
 	licenseMgr := license.NewManager(dirs.DataDir, polarOrgID, "", logger)
 	licenseMgr.SetAllowedV2Benefits(v2ProBenefitID, v2TeamBenefitID)
-	licenseMgr.RevalidateIfNeeded(ctx)
+	// Only the GUI checks Polar and writes license.json. MCP reads it via Reload.
 
 	srv := newServer(dirs, appVersion, eng, cooldown, ytdlpSvc, proxyMgr, licenseMgr, logger)
 	return srv.Run(ctx, &mcp.StdioTransport{})

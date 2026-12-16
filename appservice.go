@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/moinulmoin/cutclip/internal/core/captions"
 	"github.com/moinulmoin/cutclip/internal/core/engine"
@@ -108,18 +109,19 @@ type MCPTimelinePush struct {
 
 // CutClipService exposes the pure-Go CutClip v2 core to the Wails v3 React frontend.
 type CutClipService struct {
-	app        *application.App
-	dirs       paths.AppDirs
-	logger     *logging.Logger
-	engines    *engine.Manager
-	mediaSrv   *media.Server
-	ipcSrv     *ipc.Server
-	cooldown   *ytdlp.CooldownTracker
-	ytdlpSvc   *ytdlp.Service
-	queueMgr   *queue.Manager
-	licenseMgr *license.Manager
-	feedbackCl *feedback.Client
-	proxyMgr   *proxycfg.Manager
+	app             *application.App
+	dirs            paths.AppDirs
+	logger          *logging.Logger
+	engines         *engine.Manager
+	mediaSrv        *media.Server
+	ipcSrv          *ipc.Server
+	cooldown        *ytdlp.CooldownTracker
+	ytdlpSvc        *ytdlp.Service
+	queueMgr        *queue.Manager
+	licenseMgr      *license.Manager
+	cancelHeartbeat context.CancelFunc
+	feedbackCl      *feedback.Client
+	proxyMgr        *proxycfg.Manager
 
 	installMu  sync.Mutex
 	installing bool
@@ -210,10 +212,25 @@ func resolvePolarV2TeamBenefitID() string {
 
 func (s *CutClipService) bindApp(app *application.App) {
 	s.app = app
+	ctx, cancel := context.WithCancel(context.Background())
+	s.cancelHeartbeat = cancel
 	go func() {
-		st := s.licenseMgr.RevalidateIfNeeded(context.Background())
-		if s.app != nil {
-			s.app.Event.Emit("license:updated", st)
+		revalidate := func() {
+			st := s.licenseMgr.RevalidateIfNeeded(ctx)
+			if ctx.Err() == nil && app != nil {
+				app.Event.Emit("license:updated", st)
+			}
+		}
+		revalidate()
+		ticker := time.NewTicker(6 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				revalidate()
+			}
 		}
 	}()
 	go func() {
@@ -230,6 +247,9 @@ func (s *CutClipService) bindApp(app *application.App) {
 }
 
 func (s *CutClipService) shutdown() {
+	if s.cancelHeartbeat != nil {
+		s.cancelHeartbeat()
+	}
 	if s.ipcSrv != nil {
 		_ = s.ipcSrv.Close()
 	}

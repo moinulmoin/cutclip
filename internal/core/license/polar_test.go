@@ -147,7 +147,7 @@ func TestPolarLegacyV1FallbackWhenV2BenefitsUnset(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"detail": "License key does not require activation."})
 		case "/validate":
 			w.WriteHeader(http.StatusOK)
-			_ = json.NewEncoder(w).Encode(map[string]any{"status": "granted"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "granted", "benefit_id": "ben_v1"})
 		}
 	}))
 	defer srv.Close()

@@ -55,6 +55,7 @@ type persistedLicense struct {
 // Manager talks directly to Polar's public Customer Portal License Keys API
 // (zero backend DB required), with 30-day offline grace and version-wise v2 benefit enforcement.
 type Manager struct {
+	opMu              sync.Mutex // Serialize online operations. Always acquire before mu.
 	mu                sync.Mutex
 	orgID             string
 	baseURL           string
@@ -152,6 +153,9 @@ func v1UpgradeError() error {
 // When v2 benefit IDs are configured, rejects non-v2 benefits (rolling back any activation slot)
 // and surfaces a friendly v1 upgrade prompt for legacy CC- keys.
 func (m *Manager) Activate(ctx context.Context, rawKey string) (Status, error) {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+
 	key := strings.TrimSpace(rawKey)
 	if key == "" {
 		return m.Status(), fmt.Errorf("please enter a license key")
@@ -227,37 +231,41 @@ func (m *Manager) Activate(ctx context.Context, rawKey string) (Status, error) {
 				BenefitID string `json:"benefit_id"`
 			} `json:"license_key"`
 		}
-		if err := json.Unmarshal(body, &resp); err == nil && resp.ID != "" {
-			if resp.LicenseKey.Status != "" && resp.LicenseKey.Status != "granted" {
-				return m.Status(), fmt.Errorf("license key is %s", resp.LicenseKey.Status)
+		if err := json.Unmarshal(body, &resp); err != nil || resp.ID == "" || strings.TrimSpace(resp.LicenseKey.Status) == "" || strings.TrimSpace(resp.LicenseKey.BenefitID) == "" {
+			if resp.ID != "" {
+				m.releaseBestEffort(ctx, key, resp.ID)
 			}
-
-			plan := InferPlanFromKey(key)
-			if enforceV2 {
-				mappedPlan, ok := allowed[resp.LicenseKey.BenefitID]
-				if !ok {
-					// Release the activation slot we just opened so we never burn a v1/other product seat
-					rbCode, _, rbErr := m.postJSON(ctx, "/deactivate", map[string]any{
-						"key":             key,
-						"organization_id": m.orgID,
-						"activation_id":   resp.ID,
-					})
-					if (rbErr != nil || rbCode < 200 || rbCode >= 300) && m.logger != nil {
-						m.logger.Warn("license", "could not roll back non-v2 activation %s (HTTP %d, err %v)", resp.ID, rbCode, rbErr)
-					}
-					return m.Status(), v1UpgradeError()
-				}
-				plan = mappedPlan
-			}
-
-			return m.installLicense(ctx, &persistedLicense{
-				LicenseKey:      key,
-				ActivationID:    resp.ID,
-				BenefitID:       resp.LicenseKey.BenefitID,
-				Plan:            plan,
-				LastValidatedAt: time.Now(),
-			})
+			return m.Status(), fmt.Errorf("Polar returned an incomplete response. Please try again.")
 		}
+		if resp.LicenseKey.Status != "granted" {
+			return m.Status(), fmt.Errorf("license key is %s", resp.LicenseKey.Status)
+		}
+
+		plan := InferPlanFromKey(key)
+		if enforceV2 {
+			mappedPlan, ok := allowed[resp.LicenseKey.BenefitID]
+			if !ok {
+				// Release the activation slot we just opened so we never burn a v1/other product seat
+				rbCode, _, rbErr := m.postJSON(ctx, "/deactivate", map[string]any{
+					"key":             key,
+					"organization_id": m.orgID,
+					"activation_id":   resp.ID,
+				})
+				if (rbErr != nil || rbCode < 200 || rbCode >= 300) && m.logger != nil {
+					m.logger.Warn("license", "could not roll back non-v2 activation %s (HTTP %d, err %v)", resp.ID, rbCode, rbErr)
+				}
+				return m.Status(), v1UpgradeError()
+			}
+			plan = mappedPlan
+		}
+
+		return m.installLicense(ctx, &persistedLicense{
+			LicenseKey:      key,
+			ActivationID:    resp.ID,
+			BenefitID:       resp.LicenseKey.BenefitID,
+			Plan:            plan,
+			LastValidatedAt: time.Now(),
+		})
 	}
 
 	if m.logger != nil {
@@ -294,6 +302,9 @@ func (m *Manager) Activate(ctx context.Context, rawKey string) (Status, error) {
 // Never wipes a valid license on transient network / 5xx / 429 failures, and guards against
 // concurrent Activate/Deactivate changes during the in-flight HTTP call.
 func (m *Manager) RevalidateIfNeeded(ctx context.Context) Status {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+
 	m.mu.Lock()
 	if m.saved == nil || m.saved.LicenseKey == "" || (m.enforceV2Locked() && m.saved.ActivationID == "") {
 		st := m.computeStatusLocked()
@@ -322,7 +333,7 @@ func (m *Manager) RevalidateIfNeeded(ctx context.Context) Status {
 		m.mu.Unlock()
 	}
 	if err != nil {
-		// Transient network / 5xx / 429 -> keep offline grace intact
+		// Inconclusive validation -> keep offline grace intact
 		if m.logger != nil {
 			m.logger.Warn("license", "revalidation deferred (keeping grace): %v", err)
 		}
@@ -361,6 +372,9 @@ func (m *Manager) RevalidateIfNeeded(ctx context.Context) Status {
 // Deactivate releases this machine's Polar activation slot so the user can transfer to a new computer.
 // Preserves the local activation record if Polar fails to confirm release (offline/5xx) so slots are never leaked.
 func (m *Manager) Deactivate(ctx context.Context) (Status, error) {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+
 	m.mu.Lock()
 	if m.saved == nil {
 		st := m.computeStatusLocked()
@@ -429,7 +443,7 @@ func (m *Manager) releaseBestEffort(ctx context.Context, key, id string) {
 }
 
 // validateKeyDirect returns (true, benefitID, nil) if granted, (false, "", nil) if definitively revoked/invalid,
-// or (false, "", err) on transient network/5xx/429 failure.
+// or (false, "", err) when the result is inconclusive.
 func (m *Manager) validateKeyDirect(ctx context.Context, key, activationID string) (bool, string, error) {
 	payload := map[string]any{
 		"key":             key,
@@ -447,11 +461,12 @@ func (m *Manager) validateKeyDirect(ctx context.Context, key, activationID strin
 	if err != nil {
 		return false, "", err
 	}
-	if code == http.StatusTooManyRequests || code >= 500 {
-		return false, "", fmt.Errorf("polar temporary error HTTP %d", code)
-	}
-	if code >= 400 {
+	switch code {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusGone, http.StatusUnprocessableEntity:
 		return false, "", nil
+	}
+	if code < 200 || code >= 300 {
+		return false, "", fmt.Errorf("polar temporary error HTTP %d", code)
 	}
 
 	var resp struct {
@@ -461,7 +476,15 @@ func (m *Manager) validateKeyDirect(ctx context.Context, key, activationID strin
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return false, "", err
 	}
-	return resp.Status == "granted", resp.BenefitID, nil
+	switch resp.Status {
+	case "revoked", "disabled":
+		return false, "", nil
+	case "granted":
+		if strings.TrimSpace(resp.BenefitID) != "" {
+			return true, resp.BenefitID, nil
+		}
+	}
+	return false, "", fmt.Errorf("unexpected Polar validation response")
 }
 
 func (m *Manager) postJSON(ctx context.Context, path string, payload any) (int, []byte, error) {

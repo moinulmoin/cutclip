@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 
 // fakePolar is a minimal Polar customer-portal license API stub.
 type fakePolar struct {
+	activateBody, validateBody              string
 	activateStatus                          int // HTTP status for /activate
 	validateStatus                          int
 	benefitID                               string
@@ -29,7 +31,9 @@ func (f *fakePolar) server(t *testing.T) *httptest.Server {
 		case "/activate":
 			f.activations.Add(1)
 			w.WriteHeader(f.activateStatus)
-			if f.activateStatus == http.StatusOK {
+			if f.activateBody != "" {
+				_, _ = w.Write([]byte(f.activateBody))
+			} else if f.activateStatus == http.StatusOK {
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"id":          "act_new",
 					"license_key": map[string]any{"status": "granted", "benefit_id": f.benefitID},
@@ -40,7 +44,9 @@ func (f *fakePolar) server(t *testing.T) *httptest.Server {
 		case "/validate":
 			f.validations.Add(1)
 			w.WriteHeader(f.validateStatus)
-			if f.validateStatus == http.StatusOK {
+			if f.validateBody != "" {
+				_, _ = w.Write([]byte(f.validateBody))
+			} else if f.validateStatus == http.StatusOK {
 				_ = json.NewEncoder(w).Encode(map[string]any{"status": "granted", "benefit_id": f.benefitID})
 			}
 		case "/deactivate":
@@ -194,7 +200,7 @@ func TestSwitchKeyFailureKeepsSeat(t *testing.T) {
 }
 
 func TestSameKeyRevalidation(t *testing.T) {
-	for _, code := range []int{200, 404, 429, 500} {
+	for _, code := range []int{200, 404, 408, 429, 500} {
 		f := &fakePolar{activateStatus: 200, validateStatus: code, benefitID: "ben_v2_team"}
 		m := savedManager(t, f.server(t).URL, "act_old", time.Now().Add(-time.Hour))
 		st, err := m.Activate(context.Background(), " "+oldKey+" ")
@@ -202,7 +208,7 @@ func TestSameKeyRevalidation(t *testing.T) {
 		if code == 404 {
 			id, count = "act_new", 1
 		}
-		if code == 429 || code == 500 {
+		if code == 408 || code == 429 || code == 500 {
 			if err == nil || !strings.Contains(err.Error(), "could not reach Polar") {
 				t.Errorf("HTTP %d: err=%v", code, err)
 			}
@@ -245,4 +251,90 @@ func TestSwitchKeySaveFailureRollsBackNewSeat(t *testing.T) {
 		t.Errorf("status=%+v err=%v releases=%d", st, err, f.deactivations.Load())
 	}
 	checkRecord(t, m.storePath, oldKey, "act_old")
+}
+
+func TestValidateClassification(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		code     int
+		body     string
+		rejected bool
+	}{
+		{"timeout", 408, "", false}, {"server", 500, "", false}, {"rate limit", 429, "", false},
+		{"conflict", 409, "", false}, {"too early", 425, "", false}, {"bad request", 400, "", false},
+		{"unknown", 200, `{"status":"pending","benefit_id":"ben_v2_pro"}`, false},
+		{"missing status", 200, `{}`, false}, {"malformed", 200, "{", false},
+		{"empty benefit", 200, `{"status":"granted","benefit_id":""}`, false},
+		{"missing", 404, "", true}, {"unauthorized", 401, "", true}, {"forbidden", 403, "", true},
+		{"gone", 410, "", true}, {"unprocessable", 422, "", true},
+		{"revoked", 200, `{"status":"revoked"}`, true}, {"disabled", 200, `{"status":"disabled"}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakePolar{validateStatus: tc.code, validateBody: tc.body}
+			m := savedManager(t, f.server(t).URL, "act_old", time.Now().Add(-2*RevalidateInterval))
+			st := m.RevalidateIfNeeded(context.Background())
+			if tc.rejected {
+				if _, err := os.Stat(m.storePath); st.IsPro || m.saved != nil || !os.IsNotExist(err) {
+					t.Fatalf("expected removal, status=%+v stat=%v", st, err)
+				}
+				return
+			}
+			if !st.IsPro || !st.OfflineGrace || m.revalidatedOnce {
+				t.Errorf("expected unchanged grace, status=%+v checked=%v", st, m.revalidatedOnce)
+			}
+			checkRecord(t, m.storePath, oldKey, "act_old")
+		})
+	}
+}
+
+func TestIncompleteActivation(t *testing.T) {
+	for name, body := range map[string]string{
+		"empty status":    `{"id":"act_new","license_key":{"status":"","benefit_id":"ben_v2_pro"}}`,
+		"missing benefit": `{"id":"act_new","license_key":{"status":"granted"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakePolar{activateStatus: 200, activateBody: body, onDeactivate: func(key, id string) {
+				if key != newKey || id != "act_new" {
+					t.Errorf("released %s/%s", key, id)
+				}
+			}}
+			m := newEnforcingManager(t, f.server(t).URL)
+			st, err := m.Activate(context.Background(), newKey)
+			if err == nil || !strings.Contains(err.Error(), "incomplete response") || st.IsPro || f.deactivations.Load() != 1 {
+				t.Errorf("status=%+v err=%v releases=%d", st, err, f.deactivations.Load())
+			}
+			if _, err := os.Stat(m.storePath); !os.IsNotExist(err) {
+				t.Errorf("expected no file, stat=%v", err)
+			}
+		})
+	}
+}
+
+func TestConcurrentLicenseOperations(t *testing.T) {
+	f := &fakePolar{activateStatus: 200, validateStatus: 200, benefitID: "ben_v2_pro"}
+	m := savedManager(t, f.server(t).URL, "act_old", time.Now())
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if _, err := m.Activate(ctx, newKey); err != nil {
+				t.Error(err)
+			}
+		})
+		wg.Go(func() { m.RevalidateIfNeeded(ctx) })
+		wg.Go(func() {
+			if _, err := m.Deactivate(ctx); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if st := m.Status(); st.IsPro {
+		if st.ActivationID == "" {
+			t.Fatal("missing activation")
+		}
+		checkRecord(t, m.storePath, newKey, st.ActivationID)
+	} else if _, err := os.Stat(m.storePath); !os.IsNotExist(err) || m.saved != nil {
+		t.Fatalf("expected Free with no record, stat=%v", err)
+	}
 }

@@ -4,11 +4,12 @@
   "private": true,
   "scripts": {
     "dev": "next dev --turbopack",
-    "build": "npx prisma db push && next build",
+    "build": "prisma generate && next build",
     "start": "next start",
     "lint": "eslint .",
-    "prisma:push": "npx prisma db push",
-    "prisma:generate": "npx prisma generate --no-engine"
+    "prisma:push": "prisma db push",
+    "prisma:studio": "prisma studio",
+    "prisma:generate": "prisma generate"
   },
   "dependencies": {
     "@polar-sh/nextjs": "^0.9.1",

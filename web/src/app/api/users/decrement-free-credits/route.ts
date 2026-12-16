@@ -7,31 +7,30 @@ export async function PUT(request: NextRequest) {
     const { deviceId } = await request.json();
 
     // Validate required fields
-    if (!deviceId) {
+    if (typeof deviceId !== "string" || !/^[a-zA-Z0-9_-]{8,64}$/.test(deviceId)) {
       return NextResponse.json(
-        { success: false, message: "Device ID and positive amount are required" },
+        { success: false, message: "Valid device ID is required" },
         { status: 400 }
       );
     }
 
-    // Find the device
-    const existingDevice = await prisma.device.findUnique({
-      where: { deviceId },
-      select: {
-        id: true,
-        freeCredits: true,
-      }
+    // Atomic conditional decrement: concurrent requests can't drive credits below zero
+    const { count } = await prisma.device.updateMany({
+      where: { deviceId, freeCredits: { gt: 0 } },
+      data: { freeCredits: { decrement: 1 } },
     });
 
-    if (!existingDevice) {
-      return NextResponse.json(
-        { success: false, message: "Device not found" },
-        { status: 404 }
-      );
-    }
-
-    // Check if user has enough credits
-    if (existingDevice.freeCredits < 1) {
+    if (count === 0) {
+      const existingDevice = await prisma.device.findUnique({
+        where: { deviceId },
+        select: { freeCredits: true },
+      });
+      if (!existingDevice) {
+        return NextResponse.json(
+          { success: false, message: "Device not found" },
+          { status: 404 }
+        );
+      }
       return NextResponse.json(
         {
           success: false,
@@ -44,12 +43,8 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    // Decrement the credits
-    const newCredits = existingDevice.freeCredits - 1;
-
-    const updatedDevice = await prisma.device.update({
+    const updatedDevice = await prisma.device.findUniqueOrThrow({
       where: { deviceId },
-      data: { freeCredits: newCredits },
       select: {
         id: true,
         deviceId: true,

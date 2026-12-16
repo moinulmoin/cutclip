@@ -1,33 +1,53 @@
 # CutClip
 
-A simple macOS app for cut viral clips from YouTube videos on your Mac.
+Any video in. Ready-to-post clips out. All local.
+
+CutClip is a desktop clipping studio for macOS and Windows. Paste a YouTube link or drop in a local video, pick your moments, frame them 9:16 or Split L/R, burn in captions, and export, all on your own machine. No uploads, no watermarks, no monthly bill.
+
+**Website & downloads:** [cutclip.moinulmoin.com](https://cutclip.moinulmoin.com)
 
 ## What it does
-- Download YouTube videos and create clips with custom start/end times
-- Choose video quality: 720p, 1080p, 1440p, or 4K
-- Select aspect ratio: Original, 9:16 (vertical), 1:1 (square)
-- Preview videos before downloading (title, duration, thumbnail)
-- Save clips directly to your Downloads folder
+
+- **Clip anything:** YouTube links or local files, with section-only downloads so a 15-second clip doesn't pull a 2-hour video
+- **Reframe for Shorts/Reels/TikTok:** draggable 9:16 / 1:1 crop, Blur BG, and Podcast Split L/R
+- **Auto-captions:** one-click burned-in captions plus `.srt` export
+- **Auto-Highlights:** surfaces peak moments and chapters to clip
+- **Export presets:** MP4, 320 kbps MP3, GIF, ProRes, Discord <10 MB
+- **Native MCP server:** drive CutClip from Claude, Cursor, and other AI agents via `cutclip --mcp`
+- **Network Shield:** app-only HTTP/SOCKS5 proxy and browser cookies to avoid YouTube rate limits
+
+Everything runs locally with managed FFmpeg, yt-dlp, and Deno binaries.
+
+## Plans
+
+- **Free:** unlimited single-clip MP4 and MP3 exports in the original aspect ratio, with a live preview of Pro features
+- **CutClip v2 Pro:** one-time purchase, 2 devices, every v2.x update
+- **CutClip v2 Team:** one-time purchase, 5 devices, every v2.x update
+
+CutClip v1 owners get 50% off v2 Pro. See the [website](https://cutclip.moinulmoin.com) for pricing.
 
 ## Requirements
-- macOS 14.6 or later
-- Internet connection
 
-## Getting started
-1. Download and install CutClip.dmg
-2. Launch the app and accept the disclaimer
-3. Wait for automatic setup (~2 minutes depending on your internet speed)
-4. Start with 5 free clips or enter a license key
+- macOS 12 or later (Apple Silicon and Intel), or Windows 10/11 64-bit
+- Internet connection for downloading from YouTube
 
-## How to use
-1. Paste a YouTube URL
-2. Choose quality and aspect ratio
-3. Set start and end times (format: HH:MM:SS)
-4. Click "Create Clip"
-5. Find your clip in Downloads folder
+## Building from source
+
+Requires Go 1.26, Node.js 22, [Wails v3](https://v3.wails.io), and [Task](https://taskfile.dev).
+
+```sh
+task dev     # run in development mode
+task build   # build the app
+```
+
+The website lives in [`web/`](web) (Next.js).
 
 ## License
-- **Free**: 5 clips to try the app
-- **Pro**: Unlimited clips with license key
 
-All video processing happens locally on your Mac for privacy.
+CutClip is **fair source**, licensed under the [Functional Source License, Version 1.1, MIT Future License](LICENSE.md) (FSL-1.1-MIT).
+
+In short: you can read, study, and modify the code, build it for your own use, and contribute back. You may not use it to make a competing product or service, which includes redistributing or selling CutClip (or a modified copy with paid features unlocked). Two years after each version is released, that version becomes available under the MIT license.
+
+### Trademark
+
+The license covers the code only. The **CutClip** name, logo, and app icon are not licensed for use in forks or derivative products. If you distribute a modified version, give it a different name and icon.

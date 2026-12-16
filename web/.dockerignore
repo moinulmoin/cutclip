@@ -5,76 +5,63 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# Next.js build outputs and cache
-.next/
-out/
-build/
-dist/
+# Build outputs and caches
+.next
+out
+build
+dist
+tsconfig.tsbuildinfo
 
-# Environment files (will be set via docker-compose or runtime)
+# Generated Prisma client (regenerated inside the image)
+src/generated
+
+# Environment files; runtime configuration is supplied by the platform
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
 
-# Database files (managed via volumes)
+# Database files
 *.db
 *.db-journal
 prisma/dev.db*
 prisma/prod.db*
 
-# Git
+# VCS and deployment metadata
 .git
 .gitignore
+.vercel
 
 # Docker files
-Dockerfile*
+Dockerfile
 docker-compose*.yml
 .dockerignore
 
-# IDE and editor files
-.vscode/
-.idea/
+# Editors and OS files
+.vscode
+.idea
 *.swp
 *.swo
 *~
-
-# OS generated files
 .DS_Store
-.DS_Store?
 ._*
 .Spotlight-V100
 .Trashes
 ehthumbs.db
 Thumbs.db
 
-# Logs
+# Logs, runtime data, coverage, and temporary files
 logs
 *.log
-
-# Runtime data
 pids
 *.pid
 *.seed
-
-# Coverage directory used by tools like istanbul
 coverage
+tmp
+temp
 
-# Temporary folders
-tmp/
-temp/
-
-# Documentation
-README.md
-*.md
-
-# Test files
-__tests__/
+# Tests and documentation not needed in the image
+__tests__
 **/*.test.js
 **/*.test.ts
 **/*.spec.js
 **/*.spec.ts
-
-# Linting
 .eslintcache

@@ -3,18 +3,18 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      target: runner
     ports:
       - "3000:3000"
     environment:
-      - NODE_ENV=production
-      - DATABASE_URL=${DATABASE_URL}
-      - NEXT_TELEMETRY_DISABLED=1
-      - CHECKPOINT_DISABLE=1
-      - DISABLE_PRISMA_TELEMETRY=true
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
+      POLAR_ACCESS_TOKEN: ${POLAR_ACCESS_TOKEN:?Set POLAR_ACCESS_TOKEN}
+      POLAR_WEBHOOK_SECRET: ${POLAR_WEBHOOK_SECRET:?Set POLAR_WEBHOOK_SECRET}
+      POLAR_ORGANIZATION_ID: ${POLAR_ORGANIZATION_ID:?Set POLAR_ORGANIZATION_ID}
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:?Set DISCORD_WEBHOOK_URL}
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/api/health"]
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3000/api/health"]
       interval: 30s
-      timeout: 10s
+      timeout: 5s
+      start_period: 10s
       retries: 3

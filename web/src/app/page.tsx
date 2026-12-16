@@ -1,5 +1,6 @@
 import { BuyButton } from "@/components/buy-button";
 import { FaqAccordion, type FaqItem } from "@/components/faq-accordion";
+import { WindowsDownloadButton } from "@/components/windows-download-button";
 import { siteConfig } from "@/lib/site-config";
 import {
   Apple,
@@ -94,7 +95,7 @@ const FAQ_ITEMS: FaqItem[] = [
   {
     question: "Is it notarized on macOS, and which Windows versions work?",
     answer:
-      "Yes. CutClip v2 for macOS is signed with our Ideaplexa LLC Developer ID and Apple notarized as a Universal binary (Apple Silicon + Intel) for macOS 13+. Windows builds target 64-bit Windows 10 and Windows 11 with WebView2.",
+      "Yes. CutClip v2 for macOS is signed with our Ideaplexa LLC Developer ID and Apple notarized as a Universal binary (Apple Silicon + Intel) for macOS 12+. Windows builds run on 64-bit Windows 10 and Windows 11. The Windows installer isn't code-signed yet, so on first launch SmartScreen may say “Windows protected your PC”: click More info, then Run anyway. It's a one-time prompt.",
   },
   {
     question: "What can I do on the Free tier, and what is your refund policy?",
@@ -227,18 +228,13 @@ export default function HomePage() {
                   <Apple className="h-4 w-4" />
                   Download for macOS — Free
                 </a>
-                <a
-                  href={siteConfig.windowsDownloadUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex w-full items-center justify-center gap-2.5 rounded-xl border border-white/12 bg-[#0E111A] px-6 py-3.5 text-sm font-medium text-white transition-colors hover:border-white/25 hover:bg-[#141826] sm:w-auto"
-                >
+                <WindowsDownloadButton className="inline-flex w-full items-center justify-center gap-2.5 rounded-xl border border-white/12 bg-[#0E111A] px-6 py-3.5 text-sm font-medium text-white transition-colors hover:border-white/25 hover:bg-[#141826] sm:w-auto">
                   <WindowsIcon className="h-3.5 w-3.5 text-[#94A3B8]" />
                   <span>Windows 64-bit</span>
                   <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-[#94A3B8]">
                     Installer
                   </span>
-                </a>
+                </WindowsDownloadButton>
               </div>
 
               {/* Trust Strip */}
@@ -1082,15 +1078,10 @@ export default function HomePage() {
                   <Apple className="h-4 w-4" />
                   Download for macOS
                 </a>
-                <a
-                  href={siteConfig.windowsDownloadUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 rounded-xl border border-white/12 bg-white/[0.04] px-5 py-3 text-sm font-medium text-white transition-colors hover:border-white/25 hover:bg-white/[0.08]"
-                >
+                <WindowsDownloadButton className="inline-flex items-center gap-2 rounded-xl border border-white/12 bg-white/[0.04] px-5 py-3 text-sm font-medium text-white transition-colors hover:border-white/25 hover:bg-white/[0.08]">
                   <WindowsIcon className="h-3.5 w-3.5 text-[#94A3B8]" />
                   Windows
-                </a>
+                </WindowsDownloadButton>
               </div>
             </div>
           </div>

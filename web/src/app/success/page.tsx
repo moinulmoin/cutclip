@@ -1,3 +1,4 @@
+import { WindowsDownloadButton } from "@/components/windows-download-button";
 import { siteConfig } from "@/lib/site-config";
 import { Apple, ArrowLeft, Check, KeyRound, Mail, MonitorDown } from "lucide-react";
 import type { Metadata } from "next";
@@ -116,15 +117,10 @@ export default async function SuccessPage({
             <Apple className="h-4 w-4" />
             Download for macOS
           </a>
-          <a
-            href={siteConfig.windowsDownloadUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center justify-center gap-2.5 rounded-xl border border-white/12 bg-[#0E111A] px-5 py-3 text-sm font-medium text-white transition-colors hover:border-white/25 hover:bg-[#141826]"
-          >
+          <WindowsDownloadButton className="inline-flex items-center justify-center gap-2.5 rounded-xl border border-white/12 bg-[#0E111A] px-5 py-3 text-sm font-medium text-white transition-colors hover:border-white/25 hover:bg-[#141826]">
             <WindowsIcon className="h-3.5 w-3.5 text-[#94A3B8]" />
             Download for Windows
-          </a>
+          </WindowsDownloadButton>
         </div>
 
         <div className="mt-8 flex flex-col items-center gap-3 text-center">

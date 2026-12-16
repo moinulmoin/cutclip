@@ -3,16 +3,14 @@
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 
+// Polar product IDs are public (they appear in every checkout URL); env vars can override them.
 const POLAR_PRODUCTS = {
   pro:
     process.env.NEXT_PUBLIC_POLAR_V2_PRO_PRODUCT_ID ||
-    process.env.NEXT_PUBLIC_POLAR_PRODUCT_ID ||
-    "",
+    "b4f5ac4e-96cc-415a-a3fd-7694e4cc7b04", // CutClip v2 Pro ($29)
   team:
     process.env.NEXT_PUBLIC_POLAR_V2_TEAM_PRODUCT_ID ||
-    process.env.NEXT_PUBLIC_POLAR_V2_PRO_PRODUCT_ID ||
-    process.env.NEXT_PUBLIC_POLAR_PRODUCT_ID ||
-    "",
+    "b8e988bf-478f-4655-9093-d3ef05a713f2", // CutClip v2 Team ($79)
 } as const;
 
 interface BuyButtonProps {

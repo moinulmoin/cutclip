@@ -36,8 +36,8 @@ const PolarOrganizationID = "62f7c153-5a03-4f00-97b4-5183df86a0d9"
 // PolarV2ProBenefitID and PolarV2TeamBenefitID enforce CutClip v2 Pro (CCV2P-) and Team (CCV2T-)
 // entitlements once created in Polar. Can also be injected via -ldflags or env vars.
 var (
-	PolarV2ProBenefitID  = ""
-	PolarV2TeamBenefitID = ""
+	PolarV2ProBenefitID  = "c1f02487-fc69-4b2c-9c7e-92aeffc30789" // CutClip v2 Pro License (CCV2P-, 2 activations)
+	PolarV2TeamBenefitID = "6c412b05-07be-48a2-9cfe-e55691d03077" // CutClip v2 Team License (CCV2T-, 5 activations)
 )
 
 type BootstrapState struct {
@@ -95,9 +95,9 @@ type HighlightRequest struct {
 }
 
 type MCPSetupInfo struct {
-	BinaryPath       string `json:"binaryPath"`
-	IPCActive        bool   `json:"ipcActive"`
-	ClaudeCodeCmd    string `json:"claudeCodeCmd"`
+	BinaryPath        string `json:"binaryPath"`
+	IPCActive         bool   `json:"ipcActive"`
+	ClaudeCodeCmd     string `json:"claudeCodeCmd"`
 	JSONConfigSnippet string `json:"jsonConfigSnippet"`
 }
 
